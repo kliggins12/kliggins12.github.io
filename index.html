@@ -1,306 +1,34 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="google-adsense-account" content="ca-pub-7028777519947527">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ahead — Texas Lottery</title>
-<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-7028777519947527"
-     crossorigin="anonymous"></script>
-<style>
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    min-height: 100vh;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 28px;
-    padding: 32px 20px;
-    background: #0f1420;
-    color: #e8ecf4;
-    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    text-align: center;
-  }
-  h1 {
-    margin: 0;
-    font-size: clamp(48px, 12vw, 96px);
-    line-height: 1;
-  }
-  p {
-    margin: 0;
-    color: #8b96ad;
-    font-size: clamp(16px, 3vw, 20px);
-  }
-  .adslot {
-    width: min(100%, 728px);
-    min-height: 90px;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 10px;
-    background: #141b2b;
-    border: 1px dashed #34405e;
-    border-radius: 10px;
-    color: #8b96ad;
-    font-size: 12px;
-  }
-  .adslot ins,
-  .adslot iframe {
-    display: block;
-    margin: 0 auto;
-  }
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f3f7f5">
+  <meta name="google-adsense-account" content="ca-pub-7028777519947527">
+  <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-7028777519947527" crossorigin="anonymous"></script>
+  <title>ComboPiece — Texas Lottery Analysis</title>
+  <link rel="stylesheet" href="dashboard.css?v=sliding-dial-only-8">
+</head>
+<body>
+  <header class="app-header">
+    <div>
+      <p class="eyebrow">Texas lottery history</p>
+      <h1>Combo Piece</h1>
+      <p class="subtitle">One alignment per position. Every other column is a mate.</p>
+      <nav id="gameTabs" class="tab-strip game-tabs" aria-label="Lottery games"></nav>
+    </div>
+    <div class="header-side">
+      <button id="fetchDataButton" class="button primary fetch-button" type="button">Data Snapshot</button>
+      <div id="loadStatus" class="status" role="status" aria-live="polite">Loading local draw history…</div>
+    </div>
+  </header>
 
-  .panel{width:min(100%,900px);background:#141b2b;border:1px solid #34405e;border-radius:10px;padding:16px;overflow:auto;max-height:70vh}
-  .panel pre{margin:0;color:#dbe4f5;font-size:13px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
-  .note{color:#8b96ad;font-size:13px}
-  a{color:#8fb8ff}
-</style>
-</head><body><main><h1>Ahead</h1><p>Texas Lottery candidate outcomes — bundled lists for tracking, not confirmed predictions.</p><div class="adslot"><ins class="adsbygoogle" style="display:block" data-ad-format="autorelaxed" data-ad-client="ca-pub-7028777519947527" data-ad-slot="8355645812"></ins><script>(adsbygoogle = window.adsbygoogle || []).push({});</script></div><div class="panel"><pre>UPCOMING CANDIDATE OUTCOMES
-Precreated for the next draw date. Marks: F=fresh combo, B=best historical match, L=latest draw match, R=repeat of latest draw. Dates are MM-DD in 2026.
+  <main>
+    <section id="gameHeading" class="game-heading"></section>
+    <nav id="featureTabs" class="tab-strip feature-tabs" aria-label="Dashboard views"></nav>
+    <section id="featureContent" class="feature-content" aria-live="polite"></section>
+  </main>
 
-=== PICK 3 - NEXT DRAW ===
-Morning (2026-12-07):
-258  B3@11-26 L0@12-05
-208  B3@03-28 L0@12-05
-228  B3@02-08 L0@12-05
-028  B3@11-20 L1@12-05
-201  B3@01-17 L0@12-05
-058  B3@06-18 L1@12-05
-251  B3@02-11 L0@12-05
-358  B3@06-06 L0@12-05
-288  B3@07-01 L0@12-05
-001  B3@06-14 L1@12-05
-
-Day (2026-12-07):
-001  B3@02-11 L0@12-05
-061  B3@11-17 L0@12-05
-031  B3@12-05 L0@12-05
-069  B3@10-29 L0@12-05
-039  B3@08-10 L0@12-05
-011  B3@04-04 L1@12-05
-009  B3@11-09 L0@12-05
-034  B3@09-28 L0@12-05
-201  B3@09-29 L0@12-05
-081  B3@04-12 L0@12-05
-
-Evening (2026-12-07):
-199  B3@05-10 L0@12-05
-109  B3@06-17 L0@12-05
-599  B3@08-31 L0@12-05
-129  B3@09-11 L0@12-05
-179  B3@05-17 L0@12-05
-192  B3@06-10 L0@12-05
-122  B3@01-29 L0@12-05
-499  B3@02-08 L0@12-05
-197  B3@08-24 L0@12-05
-102  B3@10-27 L0@12-05
-
-Night (2026-12-07):
-752  B3@01-23 L0@12-05
-059  B3@05-06 L1@12-05
-652  B3@03-06 L0@12-05
-152  B3@08-15 L0@12-05
-252  B3@08-19 L0@12-05
-759  B3@04-10 L0@12-05
-755  B3@08-28 L0@12-05
-052  B3@08-11 L1@12-05
-255  B3@07-30 L0@12-05
-056  B3@03-20 L1@12-05
-
-Combined synced (2026-12-07):
-824  B3@08-14 L0@12-05
-854  B3@05-06 L0@12-05
-024  B3@07-10 L1@12-05
-064  B3@10-26 L1@12-05
-054  B3@05-07 L1@12-05
-864  B3@05-25 L0@12-05
-724  B3@03-31 L0@12-05
-254  B3@03-23 L0@12-05
-224  B3@02-14 L0@12-05
-954  B3@06-01 L0@12-05
-
-=== DAILY 4 - NEXT DRAW ===
-Morning (2026-12-07):
-9868  B4@03-27 L1@12-05
-9818  F B3@07-28 L1@12-05
-9368  B4@08-04 L1@12-05
-9808  F B3@07-28 L1@12-05
-9318  F B3@03-14 L1@12-05
-9864  F B3@11-09 L0@12-05
-9168  B4@03-05 L1@12-05
-9898  F B3@07-28 L1@12-05
-9814  F B3@03-21 L0@12-05
-2868  B4@08-06 L1@12-05
-
-Day (2026-12-07):
-8688  F B3@03-26 L2@12-05
-8638  F B3@11-20 L2@12-05
-8698  B4@03-11 L3@12-05
-8288  B4@06-04 L1@12-05
-8238  F B3@11-20 L1@12-05
-8588  B4@04-21 L1@12-05
-8538  B4@11-25 L1@12-05
-8648  B4@06-20 L2@12-05
-8988  F B3@11-20 L1@12-05
-8938  B4@11-20 L1@12-05
-
-Evening (2026-12-07):
-4896  B4@06-04 L0@12-05
-4897  B4@07-03 L0@12-05
-4891  B4@04-02 L1@12-05
-4898  B4@09-24 L0@12-05
-4296  B4@12-30 L0@12-05
-3896  B4@08-08 L0@12-05
-4297  B4@03-27 L0@12-05
-3897  B4@05-19 L0@12-05
-8896  F B3@11-19 L0@12-05
-4291  B4@06-06 L1@12-05
-
-Night (2026-12-07):
-2178  B4@12-30 L0@12-05
-2478  F B3@04-07 L0@12-05
-2078  B4@07-02 L0@12-05
-2378  F B3@04-07 L0@12-05
-3178  B4@02-11 L0@12-05
-3478  F B3@05-18 L0@12-05
-3078  B4@02-07 L0@12-05
-2173  B4@05-17 L0@12-05
-2473  B4@11-12 L0@12-05
-2138  B4@10-27 L0@12-05
-
-Combined synced (2026-12-07):
-5038  B4@07-20 L0@12-05
-5438  B4@05-27 L0@12-05
-5338  B4@04-11 L0@12-05
-5138  B4@01-05 L0@12-05
-3038  B4@12-09 L0@12-05
-3438  B4@08-24 L0@12-05
-5088  B4@10-21 L0@12-05
-5068  B4@03-16 L0@12-05
-5488  B4@05-15 L0@12-05
-5468  B4@02-27 L0@12-05
-
-=== ALL OR NOTHING - NEXT DRAW ===
-Morning (2026-12-07):
-11 10 4 15 5 7 20 22 17 2 9 8  F B10@08-06 L6@12-05
-11 10 4 15 5 7 20 22 17 2 14 8  F B10@10-11 L6@12-05
-11 15 21 7 20 1 10 22 16 2 14 8  F B10@04-28 L6@12-05
-12 24 16 1 5 7 12 22 17 2 9 8  F B9@11-27 L5@12-05
-11 10 4 15 5 7 20 22 17 2 24 13  F B10@12-18 L7@12-05
-5 21 6 7 15 17 3 22 2 20 24 13  F B10@08-03 L8@12-05
-14 13 21 6 20 1 10 22 16 2 14 8  F B10@12-29 L5@12-05
-7 11 21 2 20 1 23 6 17 2 24 13  F B10@09-18 L7@12-05
-11 15 21 7 20 1 10 22 16 2 17 8  F B10@01-30 L7@12-05
-7 11 21 2 20 1 23 22 2 20 24 4  F B10@06-15 L7@12-05
-
-Day (2026-12-07):
-17 1 12 2 18 3 24 4 17 7 19 21  F B9@04-08 L6@12-05
-17 1 12 7 18 24 2 4 18 7 19 21  F B9@07-11 L6@12-05
-17 1 12 7 18 8 12 22 18 7 19 21  F B8@08-28 L5@12-05
-17 11 12 7 2 1 12 22 18 7 19 21  F B9@05-02 L5@12-05
-17 1 12 2 18 7 12 22 18 7 19 21  F B8@05-21 L5@12-05
-17 1 12 7 18 2 12 22 18 7 19 21  F B8@05-21 L5@12-05
-17 1 12 2 18 3 12 22 18 2 20 21  F B9@01-11 L5@12-05
-17 1 12 2 18 3 24 4 18 7 19 21  F B9@04-08 L6@12-05
-17 1 12 7 18 24 2 4 18 23 19 21  F B10@10-20 L6@12-05
-17 1 12 2 18 7 24 4 18 7 19 21  F B9@07-11 L6@12-05
-
-Evening (2026-12-07):
-17 11 19 22 5 20 19 2 24 4 12 3  F B10@05-31 L5@12-05
-11 17 9 22 5 20 19 2 24 4 11 3  F B10@01-11 L6@12-05
-17 11 19 22 5 20 19 2 24 4 11 3  F B9@09-13 L5@12-05
-11 17 9 22 5 20 19 2 24 4 12 3  F B10@06-20 L6@12-05
-8 21 9 22 5 20 16 2 24 4 12 3  F B10@05-02 L5@12-05
-17 1 19 22 5 20 19 2 24 4 11 3  F B10@09-13 L6@12-05
-11 17 9 22 5 20 19 2 24 8 12 3  F B10@06-20 L7@12-05
-8 21 9 22 5 20 19 2 24 4 11 10  F B11@11-30 L6@12-05
-17 11 9 22 5 20 19 2 24 4 11 3  F B10@01-11 L6@12-05
-17 21 9 22 5 20 19 2 24 4 12 3  F B10@01-17 L5@12-05
-
-Night (2026-12-07):
-19 1 12 17 5 7 12 22 16 3 23 20  F B10@05-27 L6@12-05
-1 21 9 17 15 7 16 22 12 3 15 13  F B11@04-27 L5@12-05
-19 1 12 17 5 7 12 22 16 9 6 13  F B10@10-25 L6@12-05
-19 1 12 17 5 7 12 22 16 3 6 13  F B10@04-25 L6@12-05
-1 21 9 17 20 12 2 11 22 3 15 13  F B10@07-15 L5@12-05
-19 1 12 17 5 7 12 22 16 3 15 13  F B10@12-01 L6@12-05
-14 1 4 17 5 7 12 22 16 3 23 20  F B10@05-27 L6@12-05
-19 1 12 17 5 14 2 21 12 3 15 13  F B9@12-02 L5@12-05
-2 1 12 13 20 17 2 21 12 3 15 13  F B9@08-09 L4@12-05
-19 1 12 17 5 7 12 22 16 3 15 21  F B10@09-26 L6@12-05
-
-Combined synced (2026-12-07):
-20 11 5 6 19 4 23 22 16 3 17 6  F B10@09-28 L5@12-05
-20 15 5 2 19 4 23 22 16 3 17 6  F B10@11-03 L5@12-05
-11 17 5 15 19 4 23 22 16 3 19 6  F B10@11-11 L4@12-05
-20 15 5 2 19 4 23 22 16 9 19 6  F B10@06-02 L5@12-05
-20 11 5 6 19 4 23 22 16 9 19 6  F B9@06-22 L5@12-05
-11 17 5 15 19 4 23 22 16 3 10 2  F B10@10-16 L5@12-05
-20 11 5 6 19 4 23 22 16 3 2 6  F B10@04-18 L5@12-05
-20 15 5 2 19 4 23 22 16 24 8 6  F B11@03-19 L6@12-05
-20 10 5 1 19 4 23 22 16 3 12 6  F B10@11-03 L7@12-05
-11 17 5 15 19 4 23 22 16 3 7 6  F B10@11-19 L5@12-05
-
-=== BIG GAMES - NEXT DRAW ===
-Cash Five (2026-12-07):
-17 3 11 31 28  F B4@10-28 L1@12-05
-19 24 11 31 28  F B4@12-21 L0@12-05
-17 3 11 10 28  F B4@03-14 L1@12-05
-19 24 11 6 28  F B4@12-21 L0@12-05
-1 7 11 31 28  F B4@12-26 L1@12-05
-1 3 11 10 28  F B3@07-28 L2@12-05
-1 24 11 31 28  F B4@03-26 L1@12-05
-19 24 11 6 31  F B4@11-04 L0@12-05
-19 24 11 10 31  F B4@03-28 L0@12-05
-1 3 14 31 28  F B4@04-14 L2@12-05
-
-Lotto Texas (2026-12-07):
-31 14 53 51 25 8  F B4@10-23 L2@12-05
-31 52 53 51 25 8  F B4@10-23 L2@12-05
-31 14 53 51 52 8  F B4@09-05 L3@12-05
-31 14 53 51 52 54  F B4@09-05 L3@12-05
-31 37 53 51 25 22  F B4@11-24 L1@12-05
-31 37 53 51 25 54  F B4@05-19 L1@12-05
-31 37 53 51 25 6  F B4@05-19 L1@12-05
-31 52 53 51 25 54  F B3@09-15 L2@12-05
-31 52 53 51 25 22  F B3@11-24 L2@12-05
-31 40 53 51 25 54  F B4@04-22 L1@12-05
-
-Texas Two Step (2026-12-07):
-1 9 10 21 BB22  F B3@01-19 L0@12-03
-8 9 10 21 BB22  F B3@08-18 L0@12-03
-3 9 10 21 BB22  F B4@04-15 L0@12-03
-1 9 10 4 BB16  F B3@06-13 L0@12-03
-1 9 35 21 BB25  F B3@01-19 L0@12-03
-8 9 35 21 BB25  F B3@06-03 L0@12-03
-1 9 35 21 BB22  F B3@01-19 L0@12-03
-1 9 10 21 BB11  F B3@10-22 L0@12-03
-8 9 10 4 BB22  F B4@12-26 L0@12-03
-13 9 10 21 BB25  F B3@04-05 L0@12-03
-
-Powerball (2026-12-07):
-19 42 67 68 50 PB14  F B4@12-21 L0@12-05
-19 42 67 68 50 PB9  F B3@03-04 L0@12-05
-19 42 67 68 46 PB14  F B3@01-06 L0@12-05
-19 42 44 68 50 PB14  F B3@10-03 L1@12-05
-19 42 67 49 46 PB14  F B3@01-06 L0@12-05
-35 42 67 68 50 PB14  F B4@12-21 L0@12-05
-19 42 67 68 7 PB14  F B3@10-04 L0@12-05
-19 42 67 49 50 PB14  F B4@12-21 L0@12-05
-19 42 67 49 50 PB9  F B3@03-04 L0@12-05
-19 42 44 68 50 PB9  F B3@06-16 L1@12-05
-
-Mega Millions (2026-12-08):
-69 58 37 67 49 MB12  F B3@05-08 L1@12-04
-69 58 37 67 60 MB12  F B3@10-18 L0@12-04
-69 58 41 67 60 MB7  F B3@03-07 L0@12-04
-69 58 37 67 60 MB7  F B3@03-07 L0@12-04
-69 58 37 67 60 MB20  F B4@10-18 L0@12-04
-69 58 37 67 49 MB7  F B3@05-08 L1@12-04
-69 58 37 67 60 MB25  F B3@04-04 L0@12-04
-69 58 37 67 60 MB17  F B3@06-04 L0@12-04
-69 58 37 67 60 MB15  F B3@03-26 L0@12-04
-69 58 37 67 70 MB12  F B3@06-16 L0@12-04
-</pre></div><div class="adslot"><ins class="adsbygoogle" style="display:block" data-ad-format="autorelaxed" data-ad-client="ca-pub-7028777519947527" data-ad-slot="8355645812"></ins><script>(adsbygoogle = window.adsbygoogle || []).push({});</script></div><p class="note">Static bundled data. Marks: F=fresh, B=best historical match, L=latest draw match, R=repeat of latest draw.</p></main></body></html>
+  <script src="dashboard.js?v=sliding-dial-only-8"></script>
+</body>
+</html>
