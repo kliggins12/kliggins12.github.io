@@ -71,7 +71,7 @@ const fetchDataButton = document.getElementById("fetchDataButton");
 async function fetchLatestData() {
   if (!fetchDataButton) return;
   if (location.hostname.endsWith("github.io")) {
-    loadStatus.textContent = "Published data snapshot. New data is published from the main-machine app.";
+    loadStatus.textContent = "Published data snapshot. This page displays the latest published data.";
     return;
   }
   fetchDataButton.disabled = true;
