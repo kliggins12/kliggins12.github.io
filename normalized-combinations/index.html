@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#101827">
+<title>Normalized Combinations | ComboPiece</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1220;--panel:#141f30;--line:#2b3a50;--text:#edf3fb;--muted:#9fb0c5;--accent:#58a6ff;--chosen:#176b4b;--chosen-border:#52d6a0}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+header{padding:22px clamp(16px,4vw,40px);background:#111c2c;border-bottom:1px solid var(--line)}
+h1{font-size:clamp(1.5rem,4vw,2.2rem);margin:0 0 5px}p{margin:5px 0;color:var(--muted)}
+main{max-width:1200px;margin:auto;padding:18px clamp(12px,3vw,28px) 40px}
+.toolbar,.actions,.stats{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.toolbar{margin:16px 0}.tabs{display:flex;gap:8px}
+button,input{font:inherit}.tab,.action{border:1px solid var(--line);border-radius:10px;padding:10px 14px;background:#1b2a3e;color:var(--text);cursor:pointer}
+.tab[aria-pressed=true]{background:#24466e;border-color:var(--accent)}
+input{min-width:180px;flex:1;border:1px solid var(--line);border-radius:10px;background:#0e1928;color:var(--text);padding:11px 13px}
+.action.primary{background:#194b76;border-color:#397eb8}.action:disabled{opacity:.4;cursor:not-allowed}
+.stats{margin:12px 0 16px;color:var(--muted)}.stats strong{color:var(--text)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:8px}
+.cell{min-height:58px;border:1px solid #35465e;border-radius:10px;background:#172438;color:#e9f2ff;font-size:1.12rem;font-weight:700;letter-spacing:.04em;cursor:pointer;transition:background .12s,border-color .12s,transform .12s}
+.cell:hover{border-color:var(--accent);transform:translateY(-1px)}.cell.selected{background:var(--chosen);border:2px solid var(--chosen-border);color:#fff;box-shadow:inset 0 0 0 1px #0c3d2b}
+.cell:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #83c5ff;outline-offset:2px}
+.selection{margin-top:22px;padding:14px;background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.selection h2{font-size:1.05rem;margin:0 0 8px}.selected-list{display:flex;gap:7px;flex-wrap:wrap;max-height:180px;overflow:auto}
+.chip{background:#164c3a;border:1px solid var(--chosen-border);padding:4px 9px;border-radius:7px;font-weight:650}
+.empty{color:var(--muted)}footer{padding-top:16px;color:var(--muted);font-size:.88rem}
+@media(max-width:520px){.grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}.cell{min-height:52px}.toolbar{align-items:stretch}.tabs{width:100%}.tab{flex:1}}
+</style>
+</head>
+<body>
+<header><h1>Normalized Combinations</h1><p>Pick 3 and Daily 4 · Each digit sequence is sorted low to high. Repeated digits are included.</p></header>
+<main>
+<div class="toolbar">
+  <div class="tabs" role="group" aria-label="Choose game">
+    <button class="tab" id="pick3Tab" aria-pressed="true">Pick 3</button>
+    <button class="tab" id="daily4Tab" aria-pressed="false">Daily 4</button>
+  </div>
+  <input id="search" type="search" placeholder="Filter combinations…" aria-label="Filter combinations">
+</div>
+<div class="actions">
+  <button class="action primary" id="selectVisible">Select visible</button>
+  <button class="action" id="clearSelection">Clear selection</button>
+  <button class="action" id="exportSelection">Export selected</button>
+</div>
+<div class="stats" aria-live="polite">
+  <span>Showing <strong id="shownCount">220</strong></span>
+  <span>Total <strong id="totalCount">220</strong></span>
+  <span>Selected <strong id="selectedCount">0</strong></span>
+</div>
+<section id="grid" class="grid" aria-label="Normalized combination grid"></section>
+<section class="selection">
+  <h2>Selected combinations</h2>
+  <div id="selectedList" class="selected-list"><span class="empty">Tap any cell to highlight it.</span></div>
+</section>
+<footer>Selections are saved on this device in this browser. Pick 3 contains 220 normalized combinations; Daily 4 contains 715.</footer>
+</main>
+<script>
+(() => {
+  const state={game:3,sets:{3:new Set(),4:new Set()},all:{3:[],4:[]}};
+  const $=id=>document.getElementById(id);
+  function generate(width){
+    const out=[];
+    function walk(prefix,min){
+      if(prefix.length===width){out.push(prefix);return;}
+      for(let d=min;d<=9;d++)walk(prefix+d,d);
+    }
+    walk("",0);return out;
+  }
+  state.all[3]=generate(3);state.all[4]=generate(4);
+  for(const width of [3,4]){
+    try{const saved=JSON.parse(localStorage.getItem("combopiece-normalized-"+width)||"[]");
+      if(Array.isArray(saved))state.sets[width]=new Set(saved.filter(x=>state.all[width].includes(x)));
+    }catch{}
+  }
+  function persist(){try{localStorage.setItem("combopiece-normalized-"+state.game,JSON.stringify([...state.sets[state.game]]));}catch{}}
+  function render(){
+    const width=state.game,all=state.all[width],chosen=state.sets[width],q=$("search").value.trim();
+    const visible=all.filter(x=>!q||x.includes(q));
+    $("pick3Tab").setAttribute("aria-pressed",String(width===3));
+    $("daily4Tab").setAttribute("aria-pressed",String(width===4));
+    $("shownCount").textContent=visible.length;$("totalCount").textContent=all.length;$("selectedCount").textContent=chosen.size;
+    const grid=$("grid");grid.replaceChildren();
+    const fragment=document.createDocumentFragment();
+    for(const combo of visible){
+      const b=document.createElement("button");b.type="button";b.className="cell"+(chosen.has(combo)?" selected":"");
+      b.textContent=combo;b.setAttribute("aria-pressed",String(chosen.has(combo)));b.setAttribute("aria-label",combo+(chosen.has(combo)?", selected":", not selected"));
+      b.addEventListener("click",()=>{chosen.has(combo)?chosen.delete(combo):chosen.add(combo);persist();render();});
+      fragment.append(b);
+    }
+    grid.append(fragment);
+    const list=$("selectedList");list.replaceChildren();
+    const sorted=[...chosen].sort();
+    if(!sorted.length){const span=document.createElement("span");span.className="empty";span.textContent="Tap any cell to highlight it.";list.append(span);}
+    else for(const combo of sorted){const span=document.createElement("span");span.className="chip";span.textContent=combo;list.append(span);}
+    $("exportSelection").disabled=chosen.size===0;
+    $("clearSelection").disabled=chosen.size===0;
+    $("selectVisible").disabled=visible.every(x=>chosen.has(x));
+  }
+  function setGame(width){state.game=width;$("search").value="";render();}
+  $("pick3Tab").addEventListener("click",()=>setGame(3));
+  $("daily4Tab").addEventListener("click",()=>setGame(4));
+  $("search").addEventListener("input",render);
+  $("selectVisible").addEventListener("click",()=>{const q=$("search").value.trim();for(const x of state.all[state.game])if(!q||x.includes(q))state.sets[state.game].add(x);persist();render();});
+  $("clearSelection").addEventListener("click",()=>{state.sets[state.game].clear();persist();render();});
+  $("exportSelection").addEventListener("click",()=>{const body=[...state.sets[state.game]].sort().join("\n");const blob=new Blob([body+"\n"],{type:"text/plain"});const url=URL.createObjectURL(blob);const a=document.createElement("a");a.href=url;a.download=(state.game===3?"pick3":"daily4")+"-normalized-selected.txt";a.click();URL.revokeObjectURL(url);});
+  render();
+})();
+</script>
+</body>
+</html>
