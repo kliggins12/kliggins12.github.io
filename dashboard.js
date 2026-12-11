@@ -577,6 +577,22 @@ function renderReceivedOrder() {
   const start = Math.max(0, end - pageSize);
   const visible = draws.slice(start, end).reverse();
   const totalPages = Math.max(1, Math.ceil(draws.length / pageSize));
+  const seedGroupRow = ["pick3", "daily4"].includes(game.config.key)
+    ? (() => {
+        const cells = visible.map(draw => {
+          const drawIndex = draws.indexOf(draw);
+          const previousDraw = drawIndex > 0 ? draws[drawIndex - 1] : null;
+          const groups = Array.from({ length: game.config.count }, (_, position) => {
+            const number = draw.numbers?.[position];
+            const previousNumber = previousDraw?.numbers?.[position];
+            return number == null || previousNumber == null ? "—" : String(Math.abs(number - previousNumber) % 10);
+          });
+          const sequence = groups.join(" · ");
+          return `<div class="received-order-cell seed-group-cell" title="Draw ${draw.sequence} · ${esc(draw.date)} · Seed group sequence: ${sequence}"><b>${sequence}</b><small>Seed groups</small><small>${esc(draw.date)}</small><small>${esc(sessionLabel(draw))}</small><small class="received-sequence">Draw #${draw.sequence}</small></div>`;
+        }).join("");
+        return `<div class="received-order-row seed-group-row"><div class="received-order-label"><strong>Seed Group</strong><small>Position groups</small></div><div class="received-order-track">${cells || '<span class="muted">No draws loaded.</span>'}</div></div>`;
+      })()
+    : "";
   const rows = Array.from({ length: game.config.count + (game.config.special ? 1 : 0) }, (_, position) => {
     const isSpecial = position === game.config.count && Boolean(game.config.special);
     const label = isSpecial ? game.config.special.label : `P${position + 1}`;
@@ -592,7 +608,7 @@ function renderReceivedOrder() {
     }).join("");
     return `<div class="received-order-row"><div class="received-order-label"><strong>${esc(label)}</strong><small>${isSpecial ? "Special" : "Position " + (position + 1)}</small></div><div class="received-order-track">${cells || '<span class="muted">No draws loaded.</span>'}</div></div>`;
   }).join("");
-  featureContent.innerHTML = `<section class="panel"><h3>By Order Received</h3><p class="panel-note">Each cell shows the absolute difference from the previous draw in the same position, grouped by its last digit (0–9). The actual number that appeared is printed in the cell; hover for the previous number and full gap. The first historical draw has no previous gap. Newest draw is first on the left.</p><div class="toolbar"><button type="button" class="button" data-action="received-newer" ${page === 0 ? "disabled" : ""}>Newer draws</button><span class="muted">Page ${page + 1} of ${totalPages} · draws ${start + 1}–${end} of ${draws.length}</span><button type="button" class="button" data-action="received-older" ${end <= pageSize ? "disabled" : ""}>Older draws</button><button type="button" class="button" data-action="received-oldest" ${page >= totalPages - 1 ? "disabled" : ""}>Oldest</button><button type="button" class="button" data-action="received-latest">Latest</button></div><p class="summary-line">${draws.length.toLocaleString()} chronological draws · ${pageSize} draws per page · newest first</p><div class="received-order-board">${rows}</div></section>`;
+  featureContent.innerHTML = `<section class="panel"><h3>By Order Received</h3><p class="panel-note">Each cell shows the absolute difference from the previous draw in the same position, grouped by its last digit (0–9). The actual number that appeared is printed in the cell; hover for the previous number and full gap. The first historical draw has no previous gap. Newest draw is first on the left.</p><div class="toolbar"><button type="button" class="button" data-action="received-newer" ${page === 0 ? "disabled" : ""}>Newer draws</button><span class="muted">Page ${page + 1} of ${totalPages} · draws ${start + 1}–${end} of ${draws.length}</span><button type="button" class="button" data-action="received-older" ${end <= pageSize ? "disabled" : ""}>Older draws</button><button type="button" class="button" data-action="received-oldest" ${page >= totalPages - 1 ? "disabled" : ""}>Oldest</button><button type="button" class="button" data-action="received-latest">Latest</button></div><p class="summary-line">${draws.length.toLocaleString()} chronological draws · ${pageSize} draws per page · newest first</p><div class="received-order-board">${seedGroupRow}${rows}</div></section>`;
 }
 
 function renderHistory() {
