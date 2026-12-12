@@ -1518,7 +1518,7 @@ function renderHistoryStudy() {
   let summary = '<div class="study-anchor"><b>'+esc(game.config.title)+' · '+esc(anchor.date)+' · '+esc(sessionLabel(anchor))+'</b>'
     +'<div><b>Actual drawing:</b> '+esc(anchorOrder)+'</div>'+normalized
     +'<div class="muted">Chronological draw '+chronologicalIndex.toLocaleString()+' of '+game.draws.length.toLocaleString()
-    +' · comparison excludes the anchor itself · historical sessions remain as recorded.</div></div>';
+    +' · '+(result.mode === "combo-gap" ? 'the anchor is included as an occurrence' : 'comparison excludes the anchor itself')+' · historical sessions remain as recorded.</div></div>';
   if (result.mode === "travel-groups") {
     summary += '<p class="summary-line">Generated all '+total.toLocaleString()+' possible '+result.size+'-number subsets from the normalized 12-number anchor. Each count is a historical drawing containing every number in that subset. Groups are listed in combination order, not ranked.</p>';
   } else if (result.mode === "travel-detail") {
@@ -1593,7 +1593,9 @@ function renderHistoryStudy() {
     +'<button class="button" data-study-page="1" '+(end>=total?'disabled':'')+'>Next</button></div>';
   const gapDistribution = result.mode === "combo-gap"
     ? '<section class="study-gap-distribution"><h4>Observed gap frequency</h4><p class="muted">Top 30 gap lengths across all consecutive occurrences in the full history, regardless of the direction filter above.</p><div class="grid-scroll"><table><thead><tr><th>Intervening draws</th><th>Occurrences</th><th>Share of gaps</th><th>Average calendar days</th></tr></thead><tbody>'
-      +result.distribution.slice(0,30).map(item=>'<tr><td>'+item.gap.toLocaleString()+'</td><td>'+item.count.toLocaleString()+'</td><td>'+((item.count/result.intervalCount)*100).toFixed(2)+'%</td><td>'+item.averageDays.toFixed(1)+'</td></tr>').join("")
+      +(result.distribution.length
+        ? result.distribution.slice(0,30).map(item=>'<tr><td>'+item.gap.toLocaleString()+'</td><td>'+item.count.toLocaleString()+'</td><td>'+((item.count/result.intervalCount)*100).toFixed(2)+'%</td><td>'+item.averageDays.toFixed(1)+'</td></tr>').join("")
+        : '<tr><td colspan="4" class="empty">A second occurrence has not been recorded yet.</td></tr>')
       +'</tbody></table></div></section>'
     : "";
   const detailButton = result.mode==="travel-detail"
