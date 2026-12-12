@@ -5,6 +5,7 @@ on:
     branches: [master]
     paths:
       - 'pipeline/fetch_texas.py'
+      - 'pipeline/refresh_site.py'
       - '.github/workflows/refresh-ahead.yml'
   schedule:
     # Hourly; refresh_site.py only does the work at 11/1/7/11 CT (DST-aware).
@@ -22,6 +23,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.x'
+      - name: Check dashboard JavaScript
+        run: node --check dashboard.js
       - name: Refresh candidates and index.html
         run: python3 pipeline/refresh_site.py
       - name: Commit and push if changed
