@@ -58,6 +58,7 @@ const state = {
   orderAnimations: {},
   orderSlideKey: null,
   orderAlignActual: true,
+  historyStudy: { scope: "all", direction: "all", offset: 0, subset: null, cache: new Map() },
 };
 let workWeekRolloverTimer = null;
 
@@ -314,6 +315,7 @@ function resetLoadedGameState() {
   state.orderModel = null;
   state.alignmentIndex = 0n;
   state.historyPage = 0;
+  state.historyStudy.cache.clear();
 }
 
 async function loadGames() {
@@ -428,7 +430,12 @@ function nextSessionIndex(game, index) {
 function setSelectedDraw(index) {
   const game = currentGame();
   if (!game?.draws.length) return;
-  state.selectedIndex = Math.max(0, Math.min(index, game.draws.length - 1));
+  const nextIndex = Math.max(0, Math.min(index, game.draws.length - 1));
+  if (nextIndex !== state.selectedIndex) {
+    state.historyStudy.offset = 0;
+    state.historyStudy.subset = null;
+  }
+  state.selectedIndex = nextIndex;
   state.orderModel = null;
   state.alignmentIndex = 0n;
   state.dialRotations = {};
@@ -463,6 +470,7 @@ function renderGameHeading() {
 function renderFeatureTabs() {
   const tabs = [
     ["dial", "Sliding Dial"],
+    ["historyStudy", "History Study"],
     ["received", "By Order Received"],
     ...( ["pick3", "daily4"].includes(state.gameKey) ? [["straight", "Straight Sliding Dial"], ["boxed", "Box Sliding Dial"]] : [] ),
     ["diy", "DIY Sliding Dial"],
@@ -484,6 +492,7 @@ function renderFeature() {
   }
   const renderers = {
     dial: renderDial,
+    historyStudy: renderHistoryStudy,
     received: renderReceivedOrder,
     straight: () => renderSeedDialPage("straight"),
     boxed: () => renderSeedDialPage("boxed"),
@@ -1211,6 +1220,288 @@ function renderPlayableAssumptions() {
     + '<div class="grid-scroll"><table><thead><tr><th>#</th><th>Playable combination</th><th>Sum</th><th>Latest full-combo match</th><th></th></tr></thead><tbody>'
     + (candidateRows || '<tr><td colspan="5" class="empty">No playable combinations found in the searched legal range.</td></tr>')
     + "</tbody></table></div></section>";
+}
+
+function historyStudyScopeOptions(game) {
+  const config = game.config;
+  const options = [];
+  if (allowsRepeatedMainNumbers(config)) {
+    options.push(["all", "Any matching position digit or exact combo"]);
+    options.push(["exact", "Exact ordered combination"]);
+    options.push(["normalized", "Same digits, order ignored"]);
+    const positions = config.count === 3 ? [["H","Hundreds"],["T","Tens"],["O","Ones"]]
+      : [["Th","Thousands"],["H","Hundreds"],["T","Tens"],["O","Ones"]];
+    positions.forEach(([key,label]) => options.push(["position:"+key, label+" position digit"]));
+    positions.forEach(([key,label]) => {
+      for (let n = 2; n <= 4; n++) options.push(["sequence:"+n+":"+key, label+" · "+n+"-draw sequence"]);
+    });
+    for (let n = 2; n <= 4; n++) options.push(["normalized_sequence:"+n, n+"-draw normalized-combination sequence"]);
+  } else {
+    options.push(["all", "Any shared main number"]);
+    options.push(["exact", "Exact main-number set (order ignored)"]);
+    for (let n = 0; n <= config.count; n++) options.push(["overlap:"+n, "Exactly "+n+" shared main numbers"]);
+    if (config.key === "allornothing") {
+      for (let n = 1; n <= 12; n++) options.push(["travel:"+n, "Build all "+n+"-number travel subsets"]);
+    }
+  }
+  return options;
+}
+
+function historyStudyCheckKey(game, anchor, scope, draw) {
+  return ["combopiece-history-study-v1", game.config.key, anchor.date,
+    anchor.originalSession || "draw", scope, draw.date, draw.originalSession || "draw"].join("|");
+}
+
+function historyStudyIsChecked(game, anchor, scope, draw) {
+  try { return localStorage.getItem(historyStudyCheckKey(game, anchor, scope, draw)) === "1"; }
+  catch (_) { return false; }
+}
+
+function historyStudySaveCheck(game, anchor, scope, draw, checked) {
+  try {
+    const key = historyStudyCheckKey(game, anchor, scope, draw);
+    if (checked) localStorage.setItem(key, "1");
+    else localStorage.removeItem(key);
+    return true;
+  } catch (_) { return false; }
+}
+
+function historyStudyCombinations(values, size, callback) {
+  const chosen = [];
+  function visit(start) {
+    if (chosen.length === size) { callback(chosen.slice()); return; }
+    const needed = size - chosen.length;
+    for (let i = start; i <= values.length - needed; i++) {
+      chosen.push(values[i]); visit(i + 1); chosen.pop();
+    }
+  }
+  visit(0);
+}
+
+function historyStudyBuild(game, anchorIndex, scope, direction, subset) {
+  const draws = game.draws;
+  const anchor = draws[anchorIndex];
+  const config = game.config;
+  const anchorNumbers = anchor.numbers.slice();
+  const priorCount = anchorIndex;
+  const laterCount = Math.max(0, draws.length - anchorIndex - 1);
+  const startIndex = direction === "before" ? 0 : anchorIndex + 1;
+  const endIndex = direction === "before" ? anchorIndex : draws.length;
+  const inDirection = index => direction === "all" || (direction === "before" && index < anchorIndex)
+    || (direction === "after" && index > anchorIndex);
+  const directionOf = index => index < anchorIndex ? "before" : "after";
+  const positional = allowsRepeatedMainNumbers(config);
+
+  if (scope.startsWith("travel:")) {
+    const size = Number(scope.split(":")[1]);
+    const normalizedAnchor = [...new Set(anchorNumbers)].sort((a,b) => a-b);
+    if (!Number.isInteger(size) || size < 1 || size > 12 || normalizedAnchor.length !== 12) {
+      return { error: "Travel subsets require an All or Nothing anchor containing 12 unique numbers." };
+    }
+    if (subset && subset.length === size) {
+      const subsetSet = new Set(subset);
+      const rows = [];
+      for (let i = 0; i < draws.length; i++) {
+        if (i === anchorIndex || !inDirection(i)) continue;
+        const draw = draws[i];
+        const drawSet = new Set(draw.numbers);
+        if ([...subsetSet].every(n => drawSet.has(n))) {
+          rows.push({ draw, index:i, direction:directionOf(i),
+            overlap: normalizedAnchor.filter(n => drawSet.has(n)).length,
+            matched: subset.slice() });
+        }
+      }
+      return { mode:"travel-detail", size, subset, rows, priorCount, laterCount };
+    }
+    const counts = new Map();
+    historyStudyCombinations(normalizedAnchor, size, values => counts.set(values.join(","), { subset:values, before:0, after:0 }));
+    for (let i = 0; i < draws.length; i++) {
+      if (i === anchorIndex || !inDirection(i)) continue;
+      const present = normalizedAnchor.filter(n => draws[i].numbers.includes(n));
+      if (present.length < size) continue;
+      historyStudyCombinations(present, size, values => {
+        const item = counts.get(values.join(","));
+        if (item) item[directionOf(i)]++;
+      });
+    }
+    const groups = [...counts.values()].map(item => ({
+      subset:item.subset, prior:item.before, later:item.after, total:item.before+item.after
+    }));
+    return { mode:"travel-groups", size, groups, priorCount, laterCount };
+  }
+
+  if (scope.startsWith("sequence:") || scope.startsWith("normalized_sequence:")) {
+    const normalized = scope.startsWith("normalized_sequence:");
+    const parts = scope.split(":");
+    const length = Number(normalized ? parts[1] : parts[1]);
+    const positionName = normalized ? null : parts[2];
+    const names = config.count === 3 ? ["H","T","O"] : ["Th","H","T","O"];
+    const positionIndex = normalized ? null : names.indexOf(positionName);
+    const sequenceStart = anchorIndex - length + 1;
+    if (![2,3,4].includes(length) || sequenceStart < 0 || (!normalized && positionIndex < 0)) {
+      return { error: sequenceStart < 0 ? "There are not enough earlier drawings to form this anchor sequence." : "The selected sequence type is not supported." };
+    }
+    const patternFor = draw => normalized
+      ? draw.numbers.slice().sort((a,b)=>a-b).join(",")
+      : String(draw.numbers[positionIndex]);
+    const anchorPattern = draws.slice(sequenceStart, anchorIndex + 1).map(patternFor);
+    const rows = [];
+    for (let first = 0; first <= draws.length - length; first++) {
+      const last = first + length - 1;
+      if (!(last < sequenceStart || first > anchorIndex)) continue;
+      const rowDirection = last < sequenceStart ? "before" : "after";
+      if (direction !== "all" && direction !== rowDirection) continue;
+      const window = draws.slice(first, last + 1);
+      if (window.map(patternFor).join("|") !== anchorPattern.join("|")) continue;
+      rows.push({ draw:window[window.length-1], index:last, direction:rowDirection, sequence:window });
+    }
+    return { mode:"sequence", normalized, length, positionName, anchorPattern,
+      anchorSequence:draws.slice(sequenceStart,anchorIndex+1), rows, priorCount, laterCount };
+  }
+
+  const anchorSorted = anchorNumbers.slice().sort((a,b)=>a-b);
+  const anchorKey = anchorNumbers.join(",");
+  const normalizedKey = anchorSorted.join(",");
+  const anchorSet = new Set(anchorNumbers);
+  const names = config.count === 3 ? ["H","T","O"] : ["Th","H","T","O"];
+  const positionName = scope.startsWith("position:") ? scope.slice(9) : null;
+  const positionIndex = positionName ? names.indexOf(positionName) : -1;
+  const overlapFilter = scope.startsWith("overlap:") ? Number(scope.split(":")[1]) : null;
+  const rows = [];
+  for (let i = 0; i < draws.length; i++) {
+    if (i === anchorIndex || !inDirection(i)) continue;
+    const draw = draws[i];
+    const nums = draw.numbers;
+    const sorted = nums.slice().sort((a,b)=>a-b);
+    const exactOrdered = positional ? nums.join(",") === anchorKey : sorted.join(",") === normalizedKey;
+    const normalizedMatch = positional && sorted.join(",") === normalizedKey;
+    const positions = positional ? nums.map((value,index)=>value===anchorNumbers[index] ? index : -1).filter(index=>index>=0) : [];
+    const overlap = positional
+      ? nums.reduce((count,value,index)=>count+(value===anchorNumbers[index] ? 1 : 0),0)
+      : nums.filter(value=>anchorSet.has(value)).length;
+    let include = false;
+    if (scope === "all") include = positional ? (positions.length > 0 || exactOrdered) : overlap > 0;
+    else if (scope === "exact") include = exactOrdered;
+    else if (scope === "normalized") include = normalizedMatch;
+    else if (positionIndex >= 0) include = nums[positionIndex] === anchorNumbers[positionIndex];
+    else if (overlapFilter !== null) include = overlap === overlapFilter;
+    if (!include) continue;
+    rows.push({ draw, index:i, direction:directionOf(i), overlap,
+      exact:exactOrdered, normalized:normalizedMatch, positions });
+  }
+  return { mode:"matches", rows, priorCount, laterCount };
+}
+
+function historyStudyDrawText(game, draw) {
+  const main = formatCombo(game, draw.numbers);
+  const special = game.config.special && draw.special != null
+    ? " · "+game.config.special.label+" "+pad2(draw.special) : "";
+  return main + special;
+}
+
+function renderHistoryStudy() {
+  const game = currentGame();
+  const anchor = selectedDraw(game);
+  if (!anchor) {
+    featureContent.innerHTML = '<section class="panel"><h3>History study</h3><p class="empty">No anchor drawing is loaded.</p></section>';
+    return;
+  }
+  const view = state.historyStudy;
+  const options = historyStudyScopeOptions(game);
+  if (!options.some(([value]) => value === view.scope)) {
+    view.scope = "all"; view.subset = null; view.offset = 0;
+  }
+  const scopeOptions = options.map(([value,label]) =>
+    '<option value="'+esc(value)+'" '+(view.scope===value?'selected':'')+'>'+esc(label)+'</option>').join("");
+  const directionOptions = [["all","Earlier and later"],["before","Earlier only"],["after","Later only"]]
+    .map(([value,label])=>'<option value="'+value+'" '+(view.direction===value?'selected':'')+'>'+label+'</option>').join("");
+  const anchorOrder = historyStudyDrawText(game, anchor);
+  const normalized = allowsRepeatedMainNumbers(game.config)
+    ? '<div><b>Normalized digits:</b> '+esc(anchor.numbers.slice().sort((a,b)=>a-b).join(""))+'</div>'
+    : '<div><b>Normalized set:</b> '+esc(anchor.numbers.slice().sort((a,b)=>a-b).map(pad2).join(" · "))+'</div>';
+  const chronologicalIndex = state.selectedIndex + 1;
+  const scopeKey = view.subset ? view.scope+":"+view.subset.join(",") : view.scope;
+  const reviewScope = scopeKey;
+  const cacheKey = [game.config.key, anchor.date, anchor.originalSession||"draw", view.direction, scopeKey].join("|");
+  let result = view.cache.get(cacheKey);
+  if (!result) {
+    result = historyStudyBuild(game, state.selectedIndex, view.scope, view.direction, view.subset);
+    view.cache.set(cacheKey,result);
+    if (view.cache.size > 24) view.cache.delete(view.cache.keys().next().value);
+  }
+  const rows = result.rows || result.groups || [];
+  const total = rows.length;
+  const pageSize = 100;
+  const start = Math.min(view.offset, total ? Math.floor((total-1)/pageSize)*pageSize : 0);
+  const page = rows.slice(start, start+pageSize);
+  const end = Math.min(start+pageSize,total);
+  let summary = '<div class="study-anchor"><b>'+esc(game.config.title)+' · '+esc(anchor.date)+' · '+esc(sessionLabel(anchor))+'</b>'
+    +'<div><b>Actual drawing:</b> '+esc(anchorOrder)+'</div>'+normalized
+    +'<div class="muted">Chronological draw '+chronologicalIndex.toLocaleString()+' of '+game.draws.length.toLocaleString()
+    +' · comparison excludes the anchor itself · historical sessions remain as recorded.</div></div>';
+  if (result.mode === "travel-groups") {
+    summary += '<p class="summary-line">Generated all '+total.toLocaleString()+' possible '+result.size+'-number subsets from the normalized 12-number anchor. Each count is a historical drawing containing every number in that subset. Groups are listed in combination order, not ranked.</p>';
+  } else if (result.mode === "travel-detail") {
+    summary += '<p class="summary-line">Every drawing containing all numbers in subset '+result.subset.map(pad2).join(" · ")+'. Actual drawing order is retained.</p>';
+  } else if (result.mode === "sequence") {
+    const pattern = result.anchorPattern.map(x=>result.normalized?x.split(",").map(Number).join(""):x).join(" → ");
+    summary += '<p class="summary-line">Anchor sequence ('+result.length+' consecutive chronological draws): '+esc(pattern)
+      +'. Matching windows cannot overlap the anchor sequence.</p>';
+  } else {
+    summary += '<p class="summary-line">'+result.priorCount.toLocaleString()+' earlier drawings · '+result.laterCount.toLocaleString()+' later drawings available for comparison.</p>';
+  }
+  let tableHead, tableRows;
+  if (result.mode === "travel-groups") {
+    tableHead = "<tr><th>Subset</th><th>Earlier</th><th>Later</th><th>Total</th><th></th></tr>";
+    tableRows = page.map(item=>'<tr><td class="number">'+item.subset.map(pad2).join(" · ")+'</td>'
+      +'<td>'+item.prior.toLocaleString()+'</td><td>'+item.later.toLocaleString()+'</td>'
+      +'<td><b>'+item.total.toLocaleString()+'</b></td><td><button class="button" data-study-subset="'+item.subset.join(",")+'">View drawings</button></td></tr>').join("");
+  } else if (result.mode === "sequence") {
+    tableHead = "<tr><th>Reviewed</th><th>Start → End</th><th>Actual drawings in sequence</th></tr>";
+    tableRows = page.map(item=>{
+      const startDraw=item.sequence[0], endDraw=item.sequence[item.sequence.length-1];
+      const checked=historyStudyIsChecked(game,anchor,reviewScope,endDraw);
+      const pattern=item.sequence.map(draw=>result.normalized
+        ? draw.numbers.slice().sort((a,b)=>a-b).join("")
+        : String(draw.numbers[result.positionName==="H"? (game.config.count===3?0:1) : result.positionName==="T"? (game.config.count===3?1:2) : result.positionName==="O"?game.config.count-1:0]));
+      return '<tr><td><input type="checkbox" data-study-check="1" data-study-date="'+endDraw.date+'" data-study-session="'+(endDraw.originalSession||"draw")+'" '+(checked?'checked':'')+' aria-label="Mark sequence reviewed"></td>'
+        +'<td>'+startDraw.date+' → '+endDraw.date+'</td><td class="study-actual-sequence">'+item.sequence.map(d=>esc(d.date+' '+sessionLabel(d)+' ['+historyStudyDrawText(game,d)+']')).join('<br>')+'</td></tr>';
+    }).join("");
+  } else {
+    tableHead = "<tr><th>Reviewed</th><th>Date</th><th>Session</th><th>Direction</th><th>Actual drawing</th><th>Match evidence</th></tr>";
+    tableRows = page.map(item=>{
+      const draw=item.draw, checked=historyStudyIsChecked(game,anchor,reviewScope,draw);
+      let evidence=[];
+      if (allowsRepeatedMainNumbers(game.config)) {
+        if (item.exact) evidence.push("Exact ordered combination");
+        if (item.normalized && !item.exact) evidence.push("Same digits in a different order");
+        if (item.positions.length) evidence.push("Same-position digits: "+item.positions.map(i=>"P"+(i+1)+"="+anchor.numbers[i]).join(", "));
+        if (view.scope.startsWith("position:")) evidence.push("Selected position repeated");
+      } else {
+        if (item.exact) evidence.push("Exact main-number set");
+        evidence.push("Shared main numbers: "+item.overlap+"/"+game.config.count);
+      }
+      return '<tr><td><input type="checkbox" data-study-check="1" data-study-date="'+draw.date+'" data-study-session="'+(draw.originalSession||"draw")+'" '+(checked?'checked':'')+' aria-label="Mark drawing reviewed"></td>'
+        +'<td>'+draw.date+'</td><td>'+esc(sessionLabel(draw))+'</td><td>'+item.direction+'</td>'
+        +'<td class="study-actual-drawing">'+esc(historyStudyDrawText(game,draw))+'</td><td>'+esc(evidence.join(" · ")||"Match")+'</td></tr>';
+    }).join("");
+  }
+  const pager = '<div class="toolbar study-pager"><button class="button" data-study-page="-1" '+(view.offset<=0?'disabled':'')+'>Previous</button>'
+    +'<span>'+ (total? (start+1).toLocaleString()+"–"+end.toLocaleString():"0")+' of '+total.toLocaleString()+'</span>'
+    +'<button class="button" data-study-page="1" '+(end>=total?'disabled':'')+'>Next</button></div>';
+  const detailButton = result.mode==="travel-detail"
+    ? '<button class="button" data-study-back>Back to subset list</button>' : "";
+  featureContent.innerHTML = '<section class="panel history-study-panel"><h3>History Study</h3>'
+    +'<p class="panel-note">The selected drawing is the anchor. Compare it with the entire loaded history while preserving the source session and original number order.</p>'
+    +drawControls(game)
+    +'<div class="toolbar study-controls"><label for="historyStudyScope">Study</label><select id="historyStudyScope">'+scopeOptions+'</select>'
+    +'<label for="historyStudyDirection">Direction</label><select id="historyStudyDirection">'+directionOptions+'</select>'+detailButton+'</div>'
+    +summary
+    +(result.error?'<div class="empty">'+esc(result.error)+'</div>':(result.mode==="travel-groups" || total? pager:'<p class="empty">No matching historical drawings were found.</p>'))
+    +'<div class="grid-scroll study-table-wrap"><table class="study-table"><thead>'+tableHead+'</thead><tbody>'
+    +(tableRows||'<tr><td colspan="6" class="empty">No results on this page.</td></tr>')+'</tbody></table></div>'
+    +(result.mode==="travel-groups" || total?pager:"")
+    +'<p class="muted study-footnote">Review checkboxes are saved on this device in the app’s local storage. Bonus and special balls are shown when present, but are not included in main-number matching.</p></section>';
 }
 
 function renderSpecial() {
@@ -2578,6 +2869,8 @@ gameTabs.addEventListener("click", event => {
   state.dialAnimations = {};
   state.orderAnimations = {};
   state.gameKey = button.dataset.game;
+  state.historyStudy.offset = 0;
+  state.historyStudy.subset = null;
   state.selectedIndex = Math.max(0, currentGame().draws.length - 1);
   state.queueMode = state.gameKey === "pick3" || state.gameKey === "daily4" ? "position" : "ending";
   state.sumFilter = "All";
@@ -2604,6 +2897,25 @@ featureTabs.addEventListener("click", event => {
 });
 
 featureContent.addEventListener("click", event => {
+  const studyPage = event.target.closest("[data-study-page]");
+  if (studyPage) {
+    state.historyStudy.offset = Math.max(0, state.historyStudy.offset + Number(studyPage.dataset.studyPage) * 100);
+    renderHistoryStudy();
+    return;
+  }
+  const studySubset = event.target.closest("[data-study-subset]");
+  if (studySubset) {
+    state.historyStudy.subset = studySubset.dataset.studySubset.split(",").map(Number);
+    state.historyStudy.offset = 0;
+    renderHistoryStudy();
+    return;
+  }
+  if (event.target.closest("[data-study-back]")) {
+    state.historyStudy.subset = null;
+    state.historyStudy.offset = 0;
+    renderHistoryStudy();
+    return;
+  }
   const slideModeButton = event.target.closest("[data-slide-mode]");
   if (slideModeButton) {
     state.slideMode = slideModeButton.dataset.slideMode;
@@ -2946,7 +3258,30 @@ featureContent.addEventListener("input", event => {
 });
 
 featureContent.addEventListener("change", event => {
-  if (event.target.id === "queueMode") { state.queueMode = event.target.value; renderQueueContent(); }
+  if (event.target.id === "historyStudyScope") {
+    state.historyStudy.scope = event.target.value;
+    state.historyStudy.subset = null;
+    state.historyStudy.offset = 0;
+    renderHistoryStudy();
+  } else if (event.target.id === "historyStudyDirection") {
+    state.historyStudy.direction = event.target.value;
+    state.historyStudy.subset = null;
+    state.historyStudy.offset = 0;
+    renderHistoryStudy();
+  } else if (event.target.matches("[data-study-check]")) {
+    const game = currentGame(), anchor = selectedDraw(game), box = event.target;
+    const draw = game.draws.find(item => item.date === box.dataset.studyDate
+      && (item.originalSession || "draw") === box.dataset.studySession);
+    const reviewScope = state.historyStudy.subset
+      ? state.historyStudy.scope+":"+state.historyStudy.subset.join(",")
+      : state.historyStudy.scope;
+    const saved = draw && historyStudySaveCheck(game, anchor, reviewScope, draw, box.checked);
+    const status = featureContent.querySelector(".study-footnote");
+    if (status) status.textContent = saved
+      ? "Review status saved on this device."
+      : "Could not save review status in local storage.";
+    if (!saved) box.checked = !box.checked;
+  } else if (event.target.id === "queueMode") { state.queueMode = event.target.value; renderQueueContent(); }
   else if (event.target.id === "sumFilter") { state.sumFilter = event.target.value; renderSumFamily(); }
   else if (event.target.id === "assumptionMode") { state.assumptionMode = event.target.value; renderAssumptions(); }
 });
