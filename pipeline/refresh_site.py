@@ -96,9 +96,15 @@ def update_index(asset_text):
     escaped = html.escape(asset_text)
     pattern = re.compile(r'(<div class="panel"><pre>).*?(</pre></div>)', re.S)
     if not pattern.search(page):
-        raise RuntimeError('index.html missing <div class="panel"><pre> marker')
+        # The current Sliding Dial dashboard no longer embeds the legacy Ahead
+        # text panel. Keep the generated analysis files and date state, but do
+        # not fail the official draw-data publication just because that panel
+        # is absent from this version of index.html.
+        print("index.html has no legacy Ahead panel; leaving the current dashboard layout unchanged")
+        return False
     new_page = pattern.sub(lambda m: m.group(1) + escaped + m.group(2), page, count=1)
     INDEX.write_text(new_page)
+    return True
 
 
 def main():
@@ -133,9 +139,12 @@ def main():
 
     build_answers()
     asset_text = ANSWERS.read_text()
-    update_index(asset_text)
+    embedded = update_index(asset_text)
     save_state({"latest_dates": latest, "asset_sha256": hashlib.sha256(asset_text.encode("utf-8")).hexdigest()})
-    print("updated index.html")
+    if embedded:
+        print("updated index.html")
+    else:
+        print("Ahead analysis rebuilt; no legacy Ahead panel is present, so the current dashboard layout was preserved")
 
 
 if __name__ == "__main__":
