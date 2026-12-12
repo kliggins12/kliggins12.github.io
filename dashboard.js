@@ -1229,6 +1229,8 @@ function historyStudyScopeOptions(game) {
     options.push(["all", "Any matching position digit or exact combo"]);
     options.push(["exact", "Exact ordered combination"]);
     options.push(["normalized", "Same digits, order ignored"]);
+    options.push(["combo_gap:exact", "Exact combo occurrence gaps"]);
+    options.push(["combo_gap:normalized", "Normalized combo occurrence gaps"]);
     const positions = config.count === 3 ? [["H","Hundreds"],["T","Tens"],["O","Ones"]]
       : [["Th","Thousands"],["H","Hundreds"],["T","Tens"],["O","Ones"]];
     positions.forEach(([key,label]) => options.push(["position:"+key, label+" position digit"]));
@@ -1239,6 +1241,7 @@ function historyStudyScopeOptions(game) {
   } else {
     options.push(["all", "Any shared main number"]);
     options.push(["exact", "Exact main-number set (order ignored)"]);
+    options.push(["combo_gap:exact", "Combo occurrence gaps (exact set)"]);
     for (let n = 0; n <= config.count; n++) options.push(["overlap:"+n, "Exactly "+n+" shared main numbers"]);
     if (config.key === "allornothing") {
       for (let n = 1; n <= 12; n++) options.push(["travel:"+n, "Build all "+n+"-number travel subsets"]);
@@ -1278,6 +1281,79 @@ function historyStudyCombinations(values, size, callback) {
   visit(0);
 }
 
+function historyStudyComboGapBuild(game, anchorIndex, scope, direction) {
+  const draws = game.draws;
+  const positional = allowsRepeatedMainNumbers(game.config);
+  const normalized = scope === "combo_gap:normalized";
+  const anchorNumbers = draws[anchorIndex].numbers.slice();
+  const comboKey = values => {
+    const comparable = values.slice();
+    if (!positional || normalized) comparable.sort((a,b)=>a-b);
+    return comparable.join(",");
+  };
+  const target = comboKey(anchorNumbers);
+  const matches = [];
+  for (let index = 0; index < draws.length; index++) {
+    if (comboKey(draws[index].numbers) === target) matches.push({ draw:draws[index], index });
+  }
+  const dayNumber = dateText => {
+    const parts = String(dateText).split("-").map(Number);
+    return Date.UTC(parts[0], parts[1]-1, parts[2]) / 86400000;
+  };
+  const occurrences = matches.map((item, occurrenceIndex) => {
+    const previous = occurrenceIndex > 0 ? matches[occurrenceIndex-1] : null;
+    const drawDistance = previous ? item.index - previous.index : null;
+    const calendarDays = previous ? dayNumber(item.draw.date) - dayNumber(previous.draw.date) : null;
+    return {
+      ...item,
+      occurrence: occurrenceIndex + 1,
+      isAnchor: item.index === anchorIndex,
+      previous,
+      drawDistance,
+      drawsBetween: drawDistance == null ? null : Math.max(0, drawDistance - 1),
+      calendarDays,
+    };
+  });
+  const intervals = occurrences.filter(item => item.previous);
+  const gapCounts = new Map();
+  for (const item of intervals) {
+    const key = item.drawsBetween;
+    const stat = gapCounts.get(key) || { gap:key, count:0, daysTotal:0 };
+    stat.count++;
+    stat.daysTotal += item.calendarDays;
+    gapCounts.set(key, stat);
+  }
+  const distribution = [...gapCounts.values()]
+    .map(item => ({ ...item, averageDays:item.count ? item.daysTotal/item.count : 0 }))
+    .sort((a,b)=>b.count-a.count || a.gap-b.gap);
+  const gapValues = intervals.map(item=>item.drawsBetween).sort((a,b)=>a-b);
+  const median = gapValues.length
+    ? (gapValues.length % 2
+      ? gapValues[(gapValues.length-1)/2]
+      : (gapValues[gapValues.length/2-1]+gapValues[gapValues.length/2])/2)
+    : null;
+  const visible = occurrences.filter(item =>
+    direction === "all" ||
+    (direction === "before" && item.index <= anchorIndex) ||
+    (direction === "after" && item.index >= anchorIndex)
+  );
+  return {
+    mode:"combo-gap",
+    normalized,
+    targetKey:target,
+    occurrenceCount:occurrences.length,
+    intervalCount:intervals.length,
+    meanGap:gapValues.length ? gapValues.reduce((sum,value)=>sum+value,0)/gapValues.length : null,
+    medianGap:median,
+    minGap:gapValues.length ? gapValues[0] : null,
+    maxGap:gapValues.length ? gapValues.at(-1) : null,
+    distribution,
+    rows:visible,
+    priorCount:anchorIndex,
+    laterCount:Math.max(0,draws.length-anchorIndex-1),
+  };
+}
+
 function historyStudyBuild(game, anchorIndex, scope, direction, subset) {
   const draws = game.draws;
   const anchor = draws[anchorIndex];
@@ -1291,6 +1367,10 @@ function historyStudyBuild(game, anchorIndex, scope, direction, subset) {
     || (direction === "after" && index > anchorIndex);
   const directionOf = index => index < anchorIndex ? "before" : "after";
   const positional = allowsRepeatedMainNumbers(config);
+
+  if (scope.startsWith("combo_gap:")) {
+    return historyStudyComboGapBuild(game, anchorIndex, scope, direction);
+  }
 
   if (scope.startsWith("travel:")) {
     const size = Number(scope.split(":")[1]);
@@ -1443,6 +1523,13 @@ function renderHistoryStudy() {
     summary += '<p class="summary-line">Generated all '+total.toLocaleString()+' possible '+result.size+'-number subsets from the normalized 12-number anchor. Each count is a historical drawing containing every number in that subset. Groups are listed in combination order, not ranked.</p>';
   } else if (result.mode === "travel-detail") {
     summary += '<p class="summary-line">Every drawing containing all numbers in subset '+result.subset.map(pad2).join(" · ")+'. Actual drawing order is retained.</p>';
+  } else if (result.mode === "combo-gap") {
+    const mean = result.meanGap == null ? "—" : result.meanGap.toFixed(1);
+    const median = result.medianGap == null ? "—" : result.medianGap.toLocaleString();
+    const min = result.minGap == null ? "—" : result.minGap.toLocaleString();
+    const max = result.maxGap == null ? "—" : result.maxGap.toLocaleString();
+    summary += '<p class="summary-line">Found '+result.occurrenceCount.toLocaleString()+' occurrences of this same '+(result.normalized?'normalized':'exact')+' combination across the full history, including the anchor. '+result.intervalCount.toLocaleString()+' consecutive-occurrence gaps were measured. Gap values below count the drawings between matches, not including either matching draw.</p>';
+    summary += '<div class="study-gap-metrics"><div><b>'+mean+'</b><small>Mean intervening draws</small></div><div><b>'+median+'</b><small>Median intervening draws</small></div><div><b>'+min+'–'+max+'</b><small>Observed range</small></div></div>';
   } else if (result.mode === "sequence") {
     const pattern = result.anchorPattern.map(x=>result.normalized?x.split(",").map(Number).join(""):x).join(" → ");
     summary += '<p class="summary-line">Anchor sequence ('+result.length+' consecutive chronological draws): '+esc(pattern)
@@ -1456,6 +1543,21 @@ function renderHistoryStudy() {
     tableRows = page.map(item=>'<tr><td class="number">'+item.subset.map(pad2).join(" · ")+'</td>'
       +'<td>'+item.prior.toLocaleString()+'</td><td>'+item.later.toLocaleString()+'</td>'
       +'<td><b>'+item.total.toLocaleString()+'</b></td><td><button class="button" data-study-subset="'+item.subset.join(",")+'">View drawings</button></td></tr>').join("");
+  } else if (result.mode === "combo-gap") {
+    tableHead = "<tr><th>Reviewed</th><th>Occurrence</th><th>Date</th><th>Session</th><th>Actual combo</th><th>Draws between</th><th>Days since previous</th><th>Previous occurrence</th></tr>";
+    tableRows = page.map(item => {
+      const draw = item.draw;
+      const checked = historyStudyIsChecked(game,anchor,reviewScope,draw);
+      const previous = item.previous
+        ? esc(item.previous.draw.date+" "+sessionLabel(item.previous.draw))
+        : "First recorded occurrence";
+      const gap = item.drawsBetween == null ? "—" : item.drawsBetween.toLocaleString();
+      const days = item.calendarDays == null ? "—" : item.calendarDays.toLocaleString();
+      const anchorMark = item.isAnchor ? ' <span class="study-anchor-mark">ANCHOR</span>' : "";
+      return '<tr><td><input type="checkbox" data-study-check="1" data-study-date="'+draw.date+'" data-study-session="'+(draw.originalSession||"draw")+'" '+(checked?'checked':'')+' aria-label="Mark occurrence reviewed"></td>'
+        +'<td>'+item.occurrence.toLocaleString()+anchorMark+'</td><td>'+draw.date+'</td><td>'+esc(sessionLabel(draw))+'</td>'
+        +'<td class="study-actual-drawing">'+esc(historyStudyDrawText(game,draw))+'</td><td><b>'+gap+'</b></td><td>'+days+'</td><td>'+previous+'</td></tr>';
+    }).join("");
   } else if (result.mode === "sequence") {
     tableHead = "<tr><th>Reviewed</th><th>Start → End</th><th>Actual drawings in sequence</th></tr>";
     tableRows = page.map(item=>{
@@ -1489,6 +1591,11 @@ function renderHistoryStudy() {
   const pager = '<div class="toolbar study-pager"><button class="button" data-study-page="-1" '+(view.offset<=0?'disabled':'')+'>Previous</button>'
     +'<span>'+ (total? (start+1).toLocaleString()+"–"+end.toLocaleString():"0")+' of '+total.toLocaleString()+'</span>'
     +'<button class="button" data-study-page="1" '+(end>=total?'disabled':'')+'>Next</button></div>';
+  const gapDistribution = result.mode === "combo-gap"
+    ? '<section class="study-gap-distribution"><h4>Observed gap frequency</h4><p class="muted">Top 30 gap lengths across all consecutive occurrences in the full history, regardless of the direction filter above.</p><div class="grid-scroll"><table><thead><tr><th>Intervening draws</th><th>Occurrences</th><th>Share of gaps</th><th>Average calendar days</th></tr></thead><tbody>'
+      +result.distribution.slice(0,30).map(item=>'<tr><td>'+item.gap.toLocaleString()+'</td><td>'+item.count.toLocaleString()+'</td><td>'+((item.count/result.intervalCount)*100).toFixed(2)+'%</td><td>'+item.averageDays.toFixed(1)+'</td></tr>').join("")
+      +'</tbody></table></div></section>'
+    : "";
   const detailButton = result.mode==="travel-detail"
     ? '<button class="button" data-study-back>Back to subset list</button>' : "";
   featureContent.innerHTML = '<section class="panel history-study-panel"><h3>History Study</h3>'
@@ -1497,6 +1604,7 @@ function renderHistoryStudy() {
     +'<div class="toolbar study-controls"><label for="historyStudyScope">Study</label><select id="historyStudyScope">'+scopeOptions+'</select>'
     +'<label for="historyStudyDirection">Direction</label><select id="historyStudyDirection">'+directionOptions+'</select>'+detailButton+'</div>'
     +summary
+    +gapDistribution
     +(result.error?'<div class="empty">'+esc(result.error)+'</div>':(result.mode==="travel-groups" || total? pager:'<p class="empty">No matching historical drawings were found.</p>'))
     +'<div class="grid-scroll study-table-wrap"><table class="study-table"><thead>'+tableHead+'</thead><tbody>'
     +(tableRows||'<tr><td colspan="6" class="empty">No results on this page.</td></tr>')+'</tbody></table></div>'
