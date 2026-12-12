@@ -14,6 +14,21 @@ RAW_DIR = ROOT / "data" / "raw"
 NORM_DIR = ROOT / "data" / "normalized"
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"
 
+# Static files read by dashboard.js. The fetched official CSV is copied byte-for-byte
+# into the matching .data asset so GitHub Pages serves the same published history.
+SITE_DATA_PATHS = {
+    **{f"pick3_{s}": f"data/pick3{s}.data" for s in ("morning", "day", "evening", "night")},
+    **{f"daily4_{s}": f"daily4-sum-family-queue/data/daily4{s}.data" for s in ("morning", "day", "evening", "night")},
+    **{f"allornothing_{s}": f"all-or-nothing-sum-family-queue/data/allornothing{s}.data" for s in ("morning", "day", "evening", "night")},
+    "cashfive": "cash-five-sum-family-queue/data/cashfive.data",
+    "lottotexas": "lotto-texas-sum-family-queue/data/lottotexas.data",
+    "texastwostep": "texas-two-step-sum-family-queue/data/texastwostep.data",
+    "megamillions": "mega-millions-sum-family-queue/data/megamillions.data",
+    "powerball": "powerball-sum-family-queue/data/powerball.data",
+}
+SITE_ROOT = ROOT.parent
+MIN_VALID_ROWS = 50
+
 SESSIONS = ["morning", "day", "evening", "night"]
 SESSION_ORDER = {name: i for i, name in enumerate(SESSIONS)}
 
@@ -112,6 +127,29 @@ def normalize(source, raw_path):
     rows.sort(key=lambda r: (r["year"], r["month"], r["day"], SESSION_ORDER.get(r.get("session"), 99)))
     return rows, errors
 
+def publish_raw_to_site(source, raw_path, rows):
+    """Validate freshness and atomically publish the raw official CSV as a site .data file."""
+    if len(rows) < MIN_VALID_ROWS:
+        raise ValueError(f"only {len(rows)} valid normalized draw rows (need >= {MIN_VALID_ROWS})")
+    latest = max(row["date"] for row in rows)
+    relative = SITE_DATA_PATHS.get(source["slug"])
+    if not relative:
+        raise ValueError(f"no website data-file mapping for source {source['slug']}")
+    target = SITE_ROOT / relative
+    if target.exists():
+        old_rows, _old_errors = normalize(source, target)
+        old_latest = max((row["date"] for row in old_rows), default=None)
+        if old_latest and latest < old_latest:
+            raise ValueError(f"source rollback rejected: official file ends {latest}, published file ends {old_latest}")
+        if old_rows and len(rows) < len(old_rows):
+            raise ValueError(f"row-count rollback rejected: official has {len(rows)}, published has {len(old_rows)}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(target.name + ".tmp")
+    temporary.write_bytes(raw_path.read_bytes())
+    temporary.replace(target)
+    return relative, latest
+
+
 def main():
     parser = argparse.ArgumentParser(description="Fetch and normalize Texas Lottery CSV draws.")
     parser.add_argument("--only", help="Comma-separated source slugs to fetch")
@@ -135,9 +173,16 @@ def main():
         item = {"slug": source["slug"], "game": source["game"], "session": source["session"], "url": source["url"], "raw": str(raw_path.relative_to(ROOT)), "downloaded": downloaded}
         if not args.raw_only:
             rows, errors = normalize(source, raw_path)
+            published_path, latest_draw_date = publish_raw_to_site(source, raw_path, rows)
             norm_path = NORM_DIR / f"{source['slug']}.json"
             norm_path.write_text(json.dumps({"source": item, "rows": rows}, indent=2) + "\n", encoding="utf-8")
-            item.update({"normalized": str(norm_path.relative_to(ROOT)), "rows": len(rows), "errors": len(errors)})
+            item.update({
+                "normalized": str(norm_path.relative_to(ROOT)),
+                "published_data": published_path,
+                "latest_draw_date": latest_draw_date,
+                "rows": len(rows),
+                "errors": len(errors),
+            })
             total_rows += len(rows)
             total_errors += len(errors)
             if errors:
