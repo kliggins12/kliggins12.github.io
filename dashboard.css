@@ -665,3 +665,21 @@ tbody tr.clickable:hover { background: #f1f8f4; }
 }
 
 [executed on device: antix1 (ef7e2223-2725-442a-a0c4-83f51b1f202e)]
+
+
+/* Combo occurrence gap study */
+.study-gap-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.55rem; margin:.65rem 0 .85rem; }
+.study-gap-metrics > div { display:flex; flex-direction:column; gap:.12rem; padding:.65rem .75rem; border:1px solid var(--line); border-radius:10px; background:var(--soft); }
+.study-gap-metrics b { font-size:1.25rem; font-variant-numeric:tabular-nums; }
+.study-gap-metrics small { color:var(--muted); font-size:.76rem; }
+.study-gap-distribution { margin:.8rem 0 1rem; }
+.study-gap-distribution h4 { margin:.25rem 0; }
+.study-gap-distribution table { min-width:470px; }
+.study-gap-distribution td:first-child { font-weight:750; font-variant-numeric:tabular-nums; }
+.study-anchor-mark { display:inline-block; margin-left:.25rem; padding:.08rem .3rem; border-radius:4px; background:var(--selected); color:var(--accent-dark); font-size:.62rem; font-weight:800; letter-spacing:.04em; vertical-align:middle; }
+@media (max-width:520px) {
+  .study-gap-metrics { gap:.3rem; }
+  .study-gap-metrics > div { padding:.5rem; }
+  .study-gap-metrics b { font-size:1.05rem; }
+  .study-gap-metrics small { font-size:.68rem; }
+}
