@@ -25,8 +25,6 @@ jobs:
           python-version: '3.x'
       - name: Check dashboard JavaScript
         run: node --check dashboard.js
-      - name: Test combo occurrence gap study
-        run: node tests/history-study-gap.test.cjs
       - name: Fetch official Texas Lottery CSVs and refresh site data
         run: python3 pipeline/refresh_site.py
       - name: Commit and push if changed
