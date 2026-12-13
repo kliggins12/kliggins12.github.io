@@ -78,7 +78,7 @@ const featureTabs = document.getElementById("featureTabs");
 const gameHeading = document.getElementById("gameHeading");
 const featureContent = document.getElementById("featureContent");
 const loadStatus = document.getElementById("loadStatus");
-const fetchDataButton = document.getElementById("fetchCsvs");
+const lastUpdated = document.getElementById("lastUpdated");
 
 const CSV_CACHE_DB = "combo-piece-csv-cache";
 const CSV_CACHE_STORE = "histories";
@@ -120,17 +120,22 @@ async function writeCachedCsv(path, text) {
   } finally { db.close(); }
 }
 
-function openGitHubRefreshWorkflow() {
-  // Static GitHub Pages cannot safely store a GitHub Actions write token.
-  // The workflow runs on GitHub's hosted runner and publishes validated
-  // official Texas Lottery CSV snapshots to this repository.
-  const workflowUrl = "https://github.com/kliggins12/kliggins12.github.io/actions/workflows/refresh-ahead.yml";
-  loadStatus.classList.remove("error");
-  loadStatus.textContent = "Opening GitHub Actions. Select Run workflow to refresh the official lottery data.";
-  loadStatus.title = "The refresh runs on GitHub's hosted runner. No PC or local server is required.";
-  window.open(workflowUrl, "_blank", "noopener");
+async function showLastSuccessfulRefresh() {
+  if (!lastUpdated) return;
+  try {
+    const response = await fetch("data-refresh-status.json", { cache: "no-store" });
+    if (!response.ok) throw new Error("Refresh timestamp is not available yet");
+    const status = await response.json();
+    const updated = new Date(status.updated_at);
+    if (!Number.isFinite(updated.getTime())) throw new Error("Invalid refresh timestamp");
+    lastUpdated.textContent = "Last updated: " + updated.toLocaleString();
+    lastUpdated.title = "Last successful GitHub Actions data refresh (local time).";
+  } catch {
+    lastUpdated.textContent = "Last updated: not yet recorded";
+    lastUpdated.title = "The timestamp appears after the first successful hourly GitHub Actions refresh.";
+  }
 }
-if (fetchDataButton) fetchDataButton.addEventListener("click", openGitHubRefreshWorkflow);
+showLastSuccessfulRefresh();
 window.addEventListener("message", event => {
   const frame = document.getElementById("numberGridFrame");
   if (event.source !== frame?.contentWindow) return;
