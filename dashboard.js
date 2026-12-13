@@ -127,10 +127,9 @@ async function fetchLatestData() {
   loadStatus.title = "";
   loadStatus.textContent = "Downloading latest official Texas Lottery CSVs…";
   try {
-    const nativeCapacitor = location.protocol === "https:" && location.hostname === "localhost" && !location.port;
-    const apiBase = nativeCapacitor
-      ? "https://main.tail085272.ts.net"
-      : location.origin;
+    // GitHub Pages is static hosting; the live CSV/API service remains on
+    // the original ComboPiece Linux server over Tailscale HTTPS.
+    const apiBase = "https://main.tail085272.ts.net";
     // Verify that the endpoint is the ComboPiece Linux server, not a stale
     // server from another device/application on the same tailnet.
     let ping;
