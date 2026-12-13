@@ -120,75 +120,17 @@ async function writeCachedCsv(path, text) {
   } finally { db.close(); }
 }
 
-async function fetchLatestData() {
-  if (!fetchDataButton) return;
-  fetchDataButton.disabled = true;
+function openGitHubRefreshWorkflow() {
+  // Static GitHub Pages cannot safely store a GitHub Actions write token.
+  // The workflow runs on GitHub's hosted runner and publishes validated
+  // official Texas Lottery CSV snapshots to this repository.
+  const workflowUrl = "https://github.com/kliggins12/kliggins12.github.io/actions/workflows/refresh-ahead.yml";
   loadStatus.classList.remove("error");
-  loadStatus.title = "";
-  loadStatus.textContent = "Downloading latest official Texas Lottery CSVs…";
-  try {
-    // GitHub Pages is static hosting; the live CSV/API service remains on
-    // the original ComboPiece Linux server over Tailscale HTTPS.
-    const apiBase = "https://main.tail085272.ts.net";
-    // Verify that the endpoint is the ComboPiece Linux server, not a stale
-    // server from another device/application on the same tailnet.
-    let ping;
-    try {
-      const pingResponse = await fetch(apiBase + "/api/ping", {
-        cache: "no-store", mode: "cors",
-      });
-      if (!pingResponse.ok) throw new Error("HTTP " + pingResponse.status);
-      ping = await pingResponse.json();
-    } catch (error) {
-      throw new Error("Cannot reach the ComboPiece Linux refresh server at " +
-        apiBase + ". Check that Tailscale is connected and the main computer is online. " +
-        error.message);
-    }
-    if (ping.app !== "combo-piece-linux") {
-      throw new Error("The refresh address responded with a different application (" +
-        (ping.app || "unknown server") + "). The ComboPiece Linux endpoint was not reached.");
-    }
-    const response = await fetch(apiBase + "/api/fetch-csv", {
-      method: "POST",
-      mode: "cors",
-      cache: "no-store",
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      const detail = data.failed?.[0]?.error || data.error || ("HTTP " + response.status);
-      throw new Error(detail);
-    }
-    const failed = Array.isArray(data.failed) ? data.failed : [];
-    if (failed.length || Number(data.ok) !== Number(data.total)) {
-      const detail = failed.slice(0, 3).map(item => item.file + ": " + item.error).join("; ");
-      throw new Error("Only " + (data.ok || 0) + " of " + (data.total || "?") +
-        " CSV files refreshed" + (detail ? " — " + detail : ""));
-    }
-
-    // The refresh endpoint has staged and validated every CSV. Fetch those
-    // files into this app's local cache before rebuilding the game histories.
-    state.csvFetchBase = apiBase;
-    await loadGames();
-    const failedGames = [...state.games.values()].filter(game => game.error);
-    if (failedGames.length) {
-      throw new Error("Some refreshed histories could not be loaded: " +
-        failedGames.map(game => game.config.title).join(", "));
-    }
-    const drawCount = [...state.games.values()].reduce((total, game) => total + game.draws.length, 0);
-    loadStatus.classList.remove("error");
-    loadStatus.textContent = "Refresh complete. Downloaded " + data.ok +
-      " CSV files and reloaded " + drawCount.toLocaleString() + " drawings.";
-    loadStatus.title = "Latest official histories are cached on this device for offline use.";
-  } catch (error) {
-    loadStatus.classList.add("error");
-    loadStatus.textContent = "Refresh failed: " + error.message +
-      ". Previously saved and bundled histories remain available.";
-    loadStatus.title = error.stack || String(error);
-  } finally {
-    fetchDataButton.disabled = false;
-  }
+  loadStatus.textContent = "Opening GitHub Actions. Select Run workflow to refresh the official lottery data.";
+  loadStatus.title = "The refresh runs on GitHub's hosted runner. No PC or local server is required.";
+  window.open(workflowUrl, "_blank", "noopener");
 }
-if (fetchDataButton) fetchDataButton.addEventListener("click", fetchLatestData);
+if (fetchDataButton) fetchDataButton.addEventListener("click", openGitHubRefreshWorkflow);
 window.addEventListener("message", event => {
   const frame = document.getElementById("numberGridFrame");
   if (event.source !== frame?.contentWindow) return;
