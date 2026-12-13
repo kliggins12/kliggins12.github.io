@@ -1,4 +1,4 @@
-name: Refresh Ahead candidates
+name: Refresh Lottery Data
 
 on:
   push:
@@ -8,7 +8,7 @@ on:
       - 'pipeline/refresh_site.py'
       - '.github/workflows/refresh-ahead.yml'
   schedule:
-    # Hourly; refresh_site.py only does the work at 11/1/7/11 CT (DST-aware).
+    # Hourly; GitHub-hosted runners may start after the cron boundary.
     - cron: '0 * * * *'
   workflow_dispatch:
 
@@ -27,7 +27,7 @@ jobs:
         run: node --check dashboard.js
       - name: Test combo occurrence gap study
         run: node tests/history-study-gap.test.cjs
-      - name: Refresh candidates and index.html
+      - name: Fetch official Texas Lottery CSVs and refresh site data
         run: python3 pipeline/refresh_site.py
       - name: Commit and push if changed
         run: |
