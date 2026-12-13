@@ -45,9 +45,6 @@ MINERS = [
 ]
 BUILD = [["python3", "build_upcoming_answers.py"]]
 
-TARGET_HOURS_CT = {11, 13, 19, 23}
-CT = ZoneInfo("America/Chicago")
-
 
 def run(cmd):
     print("+", " ".join(cmd), flush=True)
@@ -120,11 +117,10 @@ def main():
         print(json.dumps({"changed_targets": changed, "state_latest": state.get("latest_dates", {})}, indent=1))
         return
 
-    if os.environ.get("GITHUB_EVENT_NAME") == "schedule" and not args.force:
-        now_ct = datetime.now(CT)
-        if now_ct.hour not in TARGET_HOURS_CT:
-            print(f"scheduled run outside target hours (CT {now_ct:%H:%M}); skipping")
-            return
+    # GitHub-hosted runners can start scheduled jobs several minutes after
+    # the cron boundary. Do not compare the runner's start hour to a narrow
+    # local-time window: that caused valid hourly refreshes to skip.
+    # Fetch every scheduled run; analysis rebuilds only when draw dates change.
 
     refresh_data()
     latest = latest_dates()
