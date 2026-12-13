@@ -414,38 +414,27 @@ async function loadGames() {
             await writeCachedCsv(path, text).catch(() => {});
             loaded = true;
           } else {
-            const cachedText = await readCachedCsv(path).catch(() => null);
-            if (cachedText) {
-              rowsByKey.get(config.key).push(...parseDrawData(cachedText, config, path));
-              loaded = true;
-            } else {
-              const response = await fetch(path, { cache: "no-store" });
-              if (!response.ok) throw new Error(`HTTP ${response.status}`);
-              const text = await response.text();
-              rowsByKey.get(config.key).push(...parseDrawData(text, config, path));
-              await writeCachedCsv(path, text).catch(() => {});
-              loaded = true;
-            }
+            const response = await fetch(path, { cache: "no-store" });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const text = await response.text();
+            const parsed = parseDrawData(text, config, path);
+            if (!parsed.length) throw new Error("Published data file contains no valid drawing rows");
+            rowsByKey.get(config.key).push(...parsed);
+            await writeCachedCsv(path, text).catch(() => {});
+            loaded = true;
           }
         } catch (error) {
           lastError = error;
           if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 200));
         }
       }
-      if (!loaded && state.csvFetchBase) {
+      if (!loaded) {
         const cachedText = await readCachedCsv(path).catch(() => null);
         if (cachedText) {
-          rowsByKey.get(config.key).push(...parseDrawData(cachedText, config, path));
-          loaded = true;
-        } else {
-          try {
-            const response = await fetch(path, { cache: "no-store" });
-            if (!response.ok) throw new Error("HTTP " + response.status + " for bundled fallback");
-            const text = await response.text();
-            rowsByKey.get(config.key).push(...parseDrawData(text, config, path));
+          const cachedRows = parseDrawData(cachedText, config, path);
+          if (cachedRows.length) {
+            rowsByKey.get(config.key).push(...cachedRows);
             loaded = true;
-          } catch (fallbackError) {
-            lastError = fallbackError;
           }
         }
       }
