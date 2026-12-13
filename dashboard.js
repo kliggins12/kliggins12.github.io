@@ -15,6 +15,7 @@ const state = {
   games: new Map(),
   gameKey: "pick3",
   feature: "dial",
+  csvFetchBase: "",
   dataFetchBase: "",
   slideView: "order",
   selectedIndex: 0,
@@ -24,12 +25,14 @@ const state = {
   sumSearch: "",
   historyPage: 0,
   receivedPages: new Map(),
+  sumOrderPages: new Map(),
   assumptionMode: "frequency",
   dialRotations: {},
   orderModel: null,
   alignmentIndex: 0n,
   slideMode: "all",
   actualAlignmentCache: new Map(),
+  numberGridHistoryCache: new Map(),
   templateResults: new Map(),
   templateStatus: new Map(),
   templatePages: new Map(),
@@ -49,6 +52,15 @@ const state = {
   diyOffsets: new Map(),
   diyColumnStatuses: new Map(),
   diySavedCombos: new Map(),
+  diyLibraryPages: new Map(),
+  diyLibraryGroups: new Map(),
+  diyLibraryViews: new Map(),
+  diyLibrarySorts: new Map(),
+  diyLibraryEndingDigits: new Map(),
+  diyLibraryPatternFilters: new Map(),
+  diyLibraryFilteredPages: new Map(),
+  diyLibraryPatternModels: new Map(),
+  diyLibrarySearches: new Map(),
   diyErrors: new Map(),
   doNotReplayPages: new Map(),
   doNotReplaySearches: new Map(),
@@ -58,7 +70,6 @@ const state = {
   orderAnimations: {},
   orderSlideKey: null,
   orderAlignActual: true,
-  historyStudy: { scope: "all", direction: "all", offset: 0, subset: null, cache: new Map() },
 };
 let workWeekRolloverTimer = null;
 
@@ -67,53 +78,129 @@ const featureTabs = document.getElementById("featureTabs");
 const gameHeading = document.getElementById("gameHeading");
 const featureContent = document.getElementById("featureContent");
 const loadStatus = document.getElementById("loadStatus");
-const fetchDataButton = document.getElementById("fetchDataButton");
+const fetchDataButton = document.getElementById("fetchCsvs");
+
+const CSV_CACHE_DB = "combo-piece-csv-cache";
+const CSV_CACHE_STORE = "histories";
+
+function openCsvCache() {
+  return new Promise((resolve, reject) => {
+    if (!window.indexedDB) return reject(new Error("This device does not support local CSV storage."));
+    const request = indexedDB.open(CSV_CACHE_DB, 1);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(CSV_CACHE_STORE)) db.createObjectStore(CSV_CACHE_STORE);
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error("Could not open local CSV storage."));
+  });
+}
+
+async function readCachedCsv(path) {
+  const db = await openCsvCache();
+  try {
+    return await new Promise((resolve, reject) => {
+      const request = db.transaction(CSV_CACHE_STORE, "readonly").objectStore(CSV_CACHE_STORE).get(path);
+      request.onsuccess = () => resolve(typeof request.result === "string" ? request.result : null);
+      request.onerror = () => reject(request.error);
+    });
+  } finally { db.close(); }
+}
+
+async function writeCachedCsv(path, text) {
+  const db = await openCsvCache();
+  try {
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(CSV_CACHE_STORE, "readwrite");
+      tx.objectStore(CSV_CACHE_STORE).put(text, path);
+      tx.oncomplete = resolve;
+      tx.onerror = () => reject(tx.error || new Error("Could not save " + path));
+      tx.onabort = () => reject(tx.error || new Error("Saving " + path + " was cancelled."));
+    });
+  } finally { db.close(); }
+}
 
 async function fetchLatestData() {
   if (!fetchDataButton) return;
-  if (location.hostname.endsWith("github.io")) {
-    loadStatus.textContent = "Published data snapshot. This page displays the latest published data.";
-    return;
-  }
   fetchDataButton.disabled = true;
   loadStatus.classList.remove("error");
   loadStatus.title = "";
-  loadStatus.textContent = "Fetching latest data…";
+  loadStatus.textContent = "Downloading latest official Texas Lottery CSVs…";
   try {
     const nativeCapacitor = location.protocol === "https:" && location.hostname === "localhost" && !location.port;
     const apiBase = nativeCapacitor
-      ? "https://antix1.tail085272.ts.net"
+      ? "https://main.tail085272.ts.net"
       : location.origin;
-    const response = await fetch(apiBase + "/api/fetch-data", {
+    // Verify that the endpoint is the ComboPiece Linux server, not a stale
+    // server from another device/application on the same tailnet.
+    let ping;
+    try {
+      const pingResponse = await fetch(apiBase + "/api/ping", {
+        cache: "no-store", mode: "cors",
+      });
+      if (!pingResponse.ok) throw new Error("HTTP " + pingResponse.status);
+      ping = await pingResponse.json();
+    } catch (error) {
+      throw new Error("Cannot reach the ComboPiece Linux refresh server at " +
+        apiBase + ". Check that Tailscale is connected and the main computer is online. " +
+        error.message);
+    }
+    if (ping.app !== "combo-piece-linux") {
+      throw new Error("The refresh address responded with a different application (" +
+        (ping.app || "unknown server") + "). The ComboPiece Linux endpoint was not reached.");
+    }
+    const response = await fetch(apiBase + "/api/fetch-csv", {
       method: "POST",
       mode: "cors",
       cache: "no-store",
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      const detail = data.failed?.[0]?.error || data.error || `HTTP ${response.status}`;
+      const detail = data.failed?.[0]?.error || data.error || ("HTTP " + response.status);
       throw new Error(detail);
     }
-    state.dataFetchBase = apiBase;
-    await loadGames();
-    const failed = data.failed || [];
-    const drawCount = [...state.games.values()].reduce((total, game) => total + game.draws.length, 0);
-    if (failed.length) {
-      loadStatus.classList.add("error");
-      loadStatus.title = failed.map(item => `${item.file}: ${item.error}`).join("\n");
-      loadStatus.textContent = `Fetched ${data.ok || 0}/${data.total || "?"} data files; ${failed.length} failed. Loaded ${drawCount.toLocaleString()} draws.`;
-    } else {
-      loadStatus.textContent = `Fetched ${data.ok || 0} data files. Loaded ${drawCount.toLocaleString()} draws.`;
+    const failed = Array.isArray(data.failed) ? data.failed : [];
+    if (failed.length || Number(data.ok) !== Number(data.total)) {
+      const detail = failed.slice(0, 3).map(item => item.file + ": " + item.error).join("; ");
+      throw new Error("Only " + (data.ok || 0) + " of " + (data.total || "?") +
+        " CSV files refreshed" + (detail ? " — " + detail : ""));
     }
+
+    // The refresh endpoint has staged and validated every CSV. Fetch those
+    // files into this app's local cache before rebuilding the game histories.
+    state.csvFetchBase = apiBase;
+    await loadGames();
+    const failedGames = [...state.games.values()].filter(game => game.error);
+    if (failedGames.length) {
+      throw new Error("Some refreshed histories could not be loaded: " +
+        failedGames.map(game => game.config.title).join(", "));
+    }
+    const drawCount = [...state.games.values()].reduce((total, game) => total + game.draws.length, 0);
+    loadStatus.classList.remove("error");
+    loadStatus.textContent = "Refresh complete. Downloaded " + data.ok +
+      " CSV files and reloaded " + drawCount.toLocaleString() + " drawings.";
+    loadStatus.title = "Latest official histories are cached on this device for offline use.";
   } catch (error) {
     loadStatus.classList.add("error");
-    loadStatus.textContent = `Fetch failed: ${error.message}`;
+    loadStatus.textContent = "Refresh failed: " + error.message +
+      ". Previously saved and bundled histories remain available.";
+    loadStatus.title = error.stack || String(error);
   } finally {
     fetchDataButton.disabled = false;
   }
 }
-
 if (fetchDataButton) fetchDataButton.addEventListener("click", fetchLatestData);
+window.addEventListener("message", event => {
+  const frame = document.getElementById("numberGridFrame");
+  if (event.source !== frame?.contentWindow) return;
+  if (event.data?.type === "number-grid-ready") {
+    publishNumberGridHistory();
+    return;
+  }
+  if (event.data?.type === "number-grid-game-select") {
+    selectDashboardGame(event.data.gameKey);
+  }
+});
 
 const currentGame = () => state.games.get(state.gameKey);
 const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
@@ -198,15 +285,24 @@ function buildDerived(game) {
   const positionQueue = Array.from({ length: config.max - config.min + 1 }, (_, index) => config.min + index);
   const specialMin = config.special?.min ?? 1;
   const specialValues = config.special ? Array.from({ length: config.special.max - specialMin + 1 }, (_, index) => specialMin + index) : [];
-  const specialStats = new Map(specialValues.map(number => [number, { calls: 0, lastDate: "", gaps: [] }]));
+  const specialStats = new Map(specialValues.map(number => [number, { calls: 0, lastDate: "", gaps: [], bySession: new Map() }]));
   const specialHistory = [];
-  const events = new Map(Array.from(numberStats.keys(), number => [number, []]));
-  let priorSpecial = new Map();
+  const sessions = config.sessions?.length ? config.sessions.slice() : ["draw"];
+  const sessionDrawCounts = new Map(sessions.map(session => [session, 0]));
+  const events = new Map(Array.from(numberStats.keys(), number => [number, new Map()]));
 
   for (let index = 0; index < draws.length; index++) {
     const draw = draws[index];
-    for (const number of draw.numbers) {
-      if (numberStats.has(number)) events.get(number).push(index + 1);
+    const session = drawSessionKey(game, draw);
+    const sessionSequence = (sessionDrawCounts.get(session) || 0) + 1;
+    sessionDrawCounts.set(session, sessionSequence);
+    // A repeated digit in one Pick 3/Daily 4 draw is one draw occurrence
+    // for gap calculations, not multiple calls at the same session sequence.
+    for (const number of new Set(draw.numbers)) {
+      if (!numberStats.has(number)) continue;
+      let bySession = events.get(number).get(session);
+      if (!bySession) { bySession = []; events.get(number).set(session, bySession); }
+      bySession.push({ sequence: sessionSequence, index, date: draw.date });
     }
     const queueNumbers = [...new Set(draw.numbers)];
     if (config.key === "pick3" || config.key === "daily4") queueNumbers.sort((a, b) => a - b);
@@ -221,39 +317,54 @@ function buildDerived(game) {
     }
     if (draw.special != null && specialStats.has(draw.special)) {
       const stat = specialStats.get(draw.special);
-      const prior = priorSpecial.get(draw.special);
-      const gap = prior == null ? null : index + 1 - prior;
+      let sessionStat = stat.bySession.get(session);
+      if (!sessionStat) {
+        sessionStat = { calls: 0, lastDate: "", lastSequence: 0, gaps: [] };
+        stat.bySession.set(session, sessionStat);
+      }
+      const gap = sessionStat.lastSequence ? sessionSequence - sessionStat.lastSequence : null;
       stat.calls++;
       stat.lastDate = draw.date;
-      if (gap != null) stat.gaps.push(gap);
-      priorSpecial.set(draw.special, index + 1);
-      specialHistory.push({ sequence: index + 1, date: draw.date, ball: draw.special, gap });
+      sessionStat.calls++;
+      sessionStat.lastDate = draw.date;
+      if (gap != null) {
+        stat.gaps.push(gap);
+        sessionStat.gaps.push(gap);
+      }
+      sessionStat.lastSequence = sessionSequence;
+      specialHistory.push({ sequence: index + 1, sessionSequence, date: draw.date, ball: draw.special, session, gap });
       const ballIndex = specialValues.indexOf(draw.special);
       if (ballIndex >= 0) { specialValues.splice(ballIndex, 1); specialValues.push(draw.special); }
     }
   }
 
   const assumptions = [];
-  for (const [number, seen] of events) {
-    const gaps = seen.slice(1).map((sequence, index) => sequence - seen[index]);
-    const frequencies = new Map();
-    for (const gap of gaps) frequencies.set(gap, (frequencies.get(gap) || 0) + 1);
-    const modalGap = [...frequencies].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0] || null;
-    const currentGap = seen.length ? draws.length - seen[seen.length - 1] : draws.length;
-    assumptions.push({
-      number,
-      currentGap,
-      typicalGap: modalGap?.[0] ?? null,
-      typicalCount: modalGap?.[1] ?? 0,
-      exactCount: frequencies.get(currentGap) || 0,
-      intervals: gaps.length,
-      calls: seen.length,
-      lastDate: seen.length ? draws[seen[seen.length - 1] - 1].date : "Never",
-    });
+  for (const [number, bySession] of events) {
+    for (const session of sessions) {
+      const seen = bySession.get(session) || [];
+      const gaps = seen.slice(1).map((item, index) => item.sequence - seen[index].sequence);
+      const frequencies = new Map();
+      for (const gap of gaps) frequencies.set(gap, (frequencies.get(gap) || 0) + 1);
+      const modalGap = [...frequencies].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0] || null;
+      const sessionCount = sessionDrawCounts.get(session) || 0;
+      const lastSeen = seen.at(-1) || null;
+      const currentGap = lastSeen ? sessionCount - lastSeen.sequence : sessionCount;
+      assumptions.push({
+        number,
+        session,
+        currentGap,
+        typicalGap: modalGap?.[0] ?? null,
+        typicalCount: modalGap?.[1] ?? 0,
+        exactCount: frequencies.get(currentGap) || 0,
+        intervals: gaps.length,
+        calls: seen.length,
+        lastDate: lastSeen?.date || "Never",
+      });
+    }
   }
   return {
     endingQueues, numberStats, positionQueue, specialValues, specialStats,
-    specialHistory, assumptions, sumFamily: buildSumFamilyQueues(game),
+    specialHistory, sessionDrawCounts, assumptions, sumFamily: buildSumFamilyQueues(game),
   };
 }
 
@@ -304,6 +415,7 @@ function resetLoadedGameState() {
   for (const worker of state.workers.values()) worker.terminate?.();
   state.workers.clear();
   state.actualAlignmentCache.clear();
+  state.numberGridHistoryCache.clear();
   state.templateResults.clear();
   state.templateStatus.clear();
   state.templatePages.clear();
@@ -315,7 +427,9 @@ function resetLoadedGameState() {
   state.orderModel = null;
   state.alignmentIndex = 0n;
   state.historyPage = 0;
-  state.historyStudy.cache.clear();
+  state.sumOrderPages.clear();
+  state.diyLibraryPatternModels.clear();
+  state.diyLibraryFilteredPages.clear();
 }
 
 async function loadGames() {
@@ -342,17 +456,51 @@ async function loadGames() {
       let lastError;
       for (let attempt = 0; attempt < 2 && !loaded; attempt++) {
         try {
-          const dataUrl = state.dataFetchBase
-            ? state.dataFetchBase.replace(/\/$/, "") + "/" + path
-            : path;
-          const response = await fetch(dataUrl, { cache: "no-store", mode: "cors" });
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          const text = await response.text();
-          rowsByKey.get(config.key).push(...parseDrawData(text, config, path));
-          loaded = true;
+          if (state.csvFetchBase) {
+            const csvPath = path.endsWith(".data") ? path.slice(0, -5) + ".csv" : path;
+            const csvUrl = state.csvFetchBase.replace(/\/+$/, "") + "/" + csvPath;
+            const response = await fetch(csvUrl, { cache: "no-store", mode: "cors" });
+            if (!response.ok) throw new Error(`HTTP ${response.status} while downloading refreshed CSV`);
+            const text = await response.text();
+            const parsed = parseDrawData(text, config, path);
+            if (!parsed.length) throw new Error("Refreshed CSV contains no valid drawing rows");
+            rowsByKey.get(config.key).push(...parsed);
+            await writeCachedCsv(path, text).catch(() => {});
+            loaded = true;
+          } else {
+            const cachedText = await readCachedCsv(path).catch(() => null);
+            if (cachedText) {
+              rowsByKey.get(config.key).push(...parseDrawData(cachedText, config, path));
+              loaded = true;
+            } else {
+              const response = await fetch(path, { cache: "no-store" });
+              if (!response.ok) throw new Error(`HTTP ${response.status}`);
+              const text = await response.text();
+              rowsByKey.get(config.key).push(...parseDrawData(text, config, path));
+              await writeCachedCsv(path, text).catch(() => {});
+              loaded = true;
+            }
+          }
         } catch (error) {
           lastError = error;
           if (attempt === 0) await new Promise(resolve => setTimeout(resolve, 200));
+        }
+      }
+      if (!loaded && state.csvFetchBase) {
+        const cachedText = await readCachedCsv(path).catch(() => null);
+        if (cachedText) {
+          rowsByKey.get(config.key).push(...parseDrawData(cachedText, config, path));
+          loaded = true;
+        } else {
+          try {
+            const response = await fetch(path, { cache: "no-store" });
+            if (!response.ok) throw new Error("HTTP " + response.status + " for bundled fallback");
+            const text = await response.text();
+            rowsByKey.get(config.key).push(...parseDrawData(text, config, path));
+            loaded = true;
+          } catch (fallbackError) {
+            lastError = fallbackError;
+          }
         }
       }
       if (!loaded) throw lastError;
@@ -399,6 +547,20 @@ function dayOfWeekName(dateText) {
   return ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][new Date(Date.UTC(year, month - 1, day)).getUTCDay()];
 }
 
+function drawSessionKey(game, draw) {
+  return game?.config?.sessions?.length ? (draw?.originalSession || "draw") : "draw";
+}
+
+function selectedSessionContext(game) {
+  const target = game?.draws?.[state.selectedIndex] || null;
+  const session = drawSessionKey(game, target);
+  const priorDraws = game?.draws
+    ? game.draws.slice(0, Math.max(0, state.selectedIndex))
+      .filter(draw => drawSessionKey(game, draw) === session)
+    : [];
+  return { target, session, priorDraws };
+}
+
 function sessionKey(draw) {
   return `${draw?.date || ""}|${draw?.originalSession || "draw"}`;
 }
@@ -430,12 +592,9 @@ function nextSessionIndex(game, index) {
 function setSelectedDraw(index) {
   const game = currentGame();
   if (!game?.draws.length) return;
-  const nextIndex = Math.max(0, Math.min(index, game.draws.length - 1));
-  if (nextIndex !== state.selectedIndex) {
-    state.historyStudy.offset = 0;
-    state.historyStudy.subset = null;
-  }
-  state.selectedIndex = nextIndex;
+  state.selectedIndex = Math.max(0, Math.min(index, game.draws.length - 1));
+  state.diyLibraryPatternModels.clear();
+  state.diyLibraryFilteredPages.clear();
   state.orderModel = null;
   state.alignmentIndex = 0n;
   state.dialRotations = {};
@@ -445,13 +604,380 @@ function setSelectedDraw(index) {
   state.orderAlignActual = true;
   state.historyPage = Math.max(0, Math.floor((game.draws.length - 1 - state.selectedIndex) / 50));
   renderFeature();
+  // Keep the embedded Number Grid in lockstep with date/session navigation.
+  // Its automatic actual/mate sets are rebuilt only through the selected draw,
+  // so moving backward also removes highlights from later sessions.
+  publishNumberGridHistory();
 }
 
+function mateColumnOrderedCombos(game, numbers) {
+  if (!numbers || numbers.length !== game.config.count) return [];
+  const minimum = game.config.min;
+  const rangeSize = game.config.max - minimum + 1;
+  const actualKey = numbers.join(",");
+  const seen = new Set();
+  const combos = [];
+  const isAllOrNothing = game.config.key === "allornothing";
+  const add = candidate => {
+    if (!candidate || candidate.length !== game.config.count) return;
+    if (!isAllOrNothing && !allowsRepeatedMainNumbers(game.config) && new Set(candidate).size !== candidate.length) return;
+    const key = candidate.join(",");
+    if (key === actualKey || seen.has(key)) return;
+    seen.add(key);
+    combos.push(candidate.slice());
+  };
+  for (let column = 1; column < rangeSize; column++) {
+    add(numbers.map(value =>
+      minimum + (((value - minimum + column) % rangeSize + rangeSize) % rangeSize)
+    ));
+  }
+  if (isAllOrNothing) {
+    const allNumbers = Array.from({ length: rangeSize }, (_, index) => minimum + index);
+    const originalComplement = allNumbers.filter(value => !numbers.includes(value));
+    const mainMates = combos.slice();
+    for (const candidate of mainMates) {
+      const column = ((candidate[0] - numbers[0]) % rangeSize + rangeSize) % rangeSize;
+      add(originalComplement.map(value =>
+        minimum + (((value - minimum + column) % rangeSize + rangeSize) % rangeSize)
+      ).sort((a,b)=>a-b));
+    }
+    add(originalComplement);
+  }
+  return combos;
+}
+
+function evaluateMatePrizeTier(game, ticketNumbers, ticketSpecial, outcome, sharedResultSet) {
+  const key = game.config.key;
+  const resultNumbers = outcome?.numbers || [];
+  const resultSet = sharedResultSet || new Set(resultNumbers);
+  const matches = ticketNumbers.reduce((count, value) => count + (resultSet.has(value) ? 1 : 0), 0);
+  const bonusMatch = ticketSpecial != null && outcome?.special != null && ticketSpecial === outcome.special;
+  const tier = (name, rank) => ({ name, rank });
+  if (key === "pick3" || key === "daily4") {
+    if (ticketNumbers.length !== resultNumbers.length) return null;
+    if (ticketNumbers.every((value, index) => value === resultNumbers[index])) return tier("Straight / exact order", 1);
+    const a = ticketNumbers.slice().sort((x, y) => x - y).join(",");
+    const b = resultNumbers.slice().sort((x, y) => x - y).join(",");
+    return a === b ? tier("Box / any order", 2) : null;
+  }
+  if (key === "cashfive") {
+    if (matches === 5) return tier("5 of 5", 1);
+    if (matches === 4) return tier("4 of 5", 2);
+    if (matches === 3) return tier("3 of 5", 3);
+    if (matches === 2) return tier("2 of 5 · free Cash Five Quick Pick", 4);
+    return null;
+  }
+  if (key === "lottotexas") {
+    if (matches === 6) return tier("6 of 6", 1);
+    if (matches === 5) return tier("5 of 6", 2);
+    if (matches === 4) return tier("4 of 6", 3);
+    if (matches === 3) return tier("3 of 6", 4);
+    return null;
+  }
+  if (key === "twostep") {
+    if (matches === 4 && bonusMatch) return tier("4 of 4 + Bonus Ball", 1);
+    if (matches === 4) return tier("4 of 4", 2);
+    if (matches === 3 && bonusMatch) return tier("3 of 4 + Bonus Ball", 3);
+    if (matches === 3) return tier("3 of 4", 4);
+    if (matches === 2 && bonusMatch) return tier("2 of 4 + Bonus Ball", 5);
+    if (matches === 1 && bonusMatch) return tier("1 of 4 + Bonus Ball", 6);
+    if (matches === 0 && bonusMatch) return tier("0 of 4 + Bonus Ball", 7);
+    return null;
+  }
+  if (key === "allornothing") {
+    if (matches === 12 || matches === 0) return tier("12 or 0 matches", 1);
+    if (matches === 11 || matches === 1) return tier("11 or 1 matches", 2);
+    if (matches === 10 || matches === 2) return tier("10 or 2 matches", 3);
+    if (matches === 9 || matches === 3) return tier("9 or 3 matches", 4);
+    if (matches === 8 || matches === 4) return tier("8 or 4 matches", 5);
+    return null;
+  }
+  if (key === "powerball") {
+    if (matches === 5 && bonusMatch) return tier("5 of 5 + Powerball", 1);
+    if (matches === 5) return tier("5 of 5", 2);
+    if (matches === 4 && bonusMatch) return tier("4 of 5 + Powerball", 3);
+    if (matches === 4) return tier("4 of 5", 4);
+    if (matches === 3 && bonusMatch) return tier("3 of 5 + Powerball", 5);
+    if (matches === 3) return tier("3 of 5", 6);
+    if (matches === 2 && bonusMatch) return tier("2 of 5 + Powerball", 7);
+    if (matches === 1 && bonusMatch) return tier("1 of 5 + Powerball", 8);
+    if (matches === 0 && bonusMatch) return tier("0 of 5 + Powerball", 9);
+    return null;
+  }
+  if (key === "megamillions") {
+    if (matches === 5 && bonusMatch) return tier("5 of 5 + Mega Ball", 1);
+    if (matches === 5) return tier("5 of 5", 2);
+    if (matches === 4 && bonusMatch) return tier("4 of 5 + Mega Ball", 3);
+    if (matches === 4) return tier("4 of 5", 4);
+    if (matches === 3 && bonusMatch) return tier("3 of 5 + Mega Ball", 5);
+    if (matches === 3) return tier("3 of 5", 6);
+    if (matches === 2 && bonusMatch) return tier("2 of 5 + Mega Ball", 7);
+    if (matches === 1 && bonusMatch) return tier("1 of 5 + Mega Ball", 8);
+    if (matches === 0 && bonusMatch) return tier("0 of 5 + Mega Ball", 9);
+    return null;
+  }
+  return null;
+}
+
+function prizeTierRankCount(gameKey) {
+  return ({
+    pick3: 2, daily4: 2, cashfive: 4, lottotexas: 4,
+    twostep: 7, allornothing: 5, powerball: 9, megamillions: 9
+  })[gameKey] || 1;
+}
+
+function buildNumberGridHistory(game, throughIndex = game.draws.length - 1) {
+  const key = game.config.key;
+  const normalized = key === "pick3" || key === "daily4";
+  const includeSpecial = !normalized && Boolean(game.config.special);
+  const positionCount = game.config.count + (includeSpecial ? 1 : 0);
+  const availableDraws = (game.draws || []).slice(0, Math.max(-1, Math.min(throughIndex, game.draws.length - 1)) + 1)
+    .filter(draw => draw?.numbers && draw.numbers.length === game.config.count);
+  const selectedSourceDraw = availableDraws.at(-1) || null;
+  const selectedSession = game.config.sessions?.length
+    ? (selectedSourceDraw?.originalSession || "draw")
+    : "draw";
+  const draws = availableDraws.filter(draw => !game.config.sessions?.length
+    || (draw.originalSession || "draw") === selectedSession);
+  const rangeFor = position => position === game.config.count && includeSpecial
+    ? { min: game.config.special.min ?? 1, max: game.config.special.max }
+    : { min: game.config.min, max: game.config.max };
+  const positionActuals = Array.from({length:positionCount},()=>new Set());
+  const positionMates = Array.from({length:positionCount},()=>new Set());
+  const actualOrders = new Map(), mateOrders = new Map();
+  const exactHistory = new Set(draws.map(draw=>draw.numbers.join(",")));
+  const actualLast = Array.from({length:positionCount},()=>new Map());
+  const mateEvidence = Array.from({length:positionCount},()=>new Map());
+  // The selected drawing is held out of training and mate-tier tests.
+  const modelDraws=draws.slice(0,Math.max(0,draws.length-1));
+  const stats = Array.from({length:positionCount},(_,position)=>{
+    const {min,max}=rangeFor(position);
+    return Array.from({length:max-min+1},(_,i)=>({number:min+i,calls:0,seen:[],currentGap:modelDraws.length,avgGap:0,similarity:0,gapFit:0,matePrizeScore:0,score:0}));
+  });
+  for(let i=0;i<modelDraws.length;i++){
+    const draw=modelDraws[i];
+    draw.numbers.forEach((n,pos)=>{const st=stats[pos][n-rangeFor(pos).min];if(st){st.calls++;st.seen.push(i);}});
+    if(includeSpecial&&draw.special!=null){const st=stats[game.config.count][draw.special-rangeFor(game.config.count).min];if(st){st.calls++;st.seen.push(i);}}
+  }
+  const positionPrizeMetrics=Array.from({length:positionCount},()=>new Map());
+  const comboWinHistory=new Map();
+  let testedMateTickets=0,mateTierWins=0,bestMateTierRank=null,bestMateTierName="",comboGapTotal=0,comboGapCount=0;
+  for(let seedIndex=0;seedIndex<modelDraws.length-1;seedIndex++){
+    const seed=modelDraws[seedIndex],outcome=modelDraws[seedIndex+1],targetIndex=seedIndex+1;
+    const outcomeSet=new Set(outcome.numbers);
+    const candidates=mateColumnOrderedCombos(game,seed.numbers);
+    for(const mate of candidates){
+      testedMateTickets++;
+      const result=evaluateMatePrizeTier(game,mate,seed.special,outcome,outcomeSet);
+      for(let pos=0;pos<mate.length;pos++){
+        const value=mate[pos];
+        let metric=positionPrizeMetrics[pos].get(value);
+        if(!metric){metric={trials:0,wins:0,bestTierRank:null,bestTierName:"",lastWinIndex:-1,gapTotal:0,gapCount:0};positionPrizeMetrics[pos].set(value,metric);}
+        metric.trials++;
+        if(result){
+          metric.wins++;
+          if(metric.bestTierRank==null||result.rank<metric.bestTierRank){metric.bestTierRank=result.rank;metric.bestTierName=result.name;}
+          if(metric.lastWinIndex>=0&&targetIndex>metric.lastWinIndex){metric.gapTotal+=targetIndex-metric.lastWinIndex;metric.gapCount++;}
+          metric.lastWinIndex=Math.max(metric.lastWinIndex,targetIndex);
+        }
+      }
+      if(includeSpecial&&seed.special!=null){
+        const pos=game.config.count,value=seed.special;
+        let metric=positionPrizeMetrics[pos].get(value);
+        if(!metric){metric={trials:0,wins:0,bestTierRank:null,bestTierName:"",lastWinIndex:-1,gapTotal:0,gapCount:0};positionPrizeMetrics[pos].set(value,metric);}
+        metric.trials++;
+        if(result){
+          metric.wins++;
+          if(metric.bestTierRank==null||result.rank<metric.bestTierRank){metric.bestTierRank=result.rank;metric.bestTierName=result.name;}
+          if(metric.lastWinIndex>=0&&targetIndex>metric.lastWinIndex){metric.gapTotal+=targetIndex-metric.lastWinIndex;metric.gapCount++;}
+          metric.lastWinIndex=Math.max(metric.lastWinIndex,targetIndex);
+        }
+      }
+      if(result){
+        mateTierWins++;
+        if(bestMateTierRank==null||result.rank<bestMateTierRank){bestMateTierRank=result.rank;bestMateTierName=result.name;}
+        const comboKey=mate.join(",");
+        let history=comboWinHistory.get(comboKey);
+        if(!history){history={lastWinIndex:-1};comboWinHistory.set(comboKey,history);}
+        if(history.lastWinIndex>=0&&targetIndex>history.lastWinIndex){comboGapTotal+=targetIndex-history.lastWinIndex;comboGapCount++;}
+        history.lastWinIndex=Math.max(history.lastWinIndex,targetIndex);
+      }
+    }
+  }
+  const matePrizeSummary={
+    testedMateTickets,mateTierWins,bestTier:bestMateTierName,
+    averageGapDraws:comboGapCount?comboGapTotal/comboGapCount:null,
+    repeatedWinningMateCombos:comboGapCount
+  };
+  const referenceDraw=modelDraws.at(-1)||null;
+  const referenceSet=new Set(referenceDraw?.numbers||[]);
+  const similarityByDraw=modelDraws.map(draw=>{
+    if(!referenceDraw||!draw.numbers?.length)return 0;
+    if(key==="pick3"||key==="daily4"){
+      let same=0;
+      for(let i=0;i<Math.min(draw.numbers.length,referenceDraw.numbers.length);i++)if(draw.numbers[i]===referenceDraw.numbers[i])same++;
+      return same/Math.max(1,game.config.count);
+    }
+    const drawSet=new Set(draw.numbers);
+    let shared=0;for(const value of drawSet)if(referenceSet.has(value))shared++;
+    const union=drawSet.size+referenceSet.size-shared;
+    return union?shared/union:0;
+  });
+  const tierRankCount=prizeTierRankCount(key);
+  const positionTargets=stats.map((arr,pos)=>{
+    const scored=arr.map(st=>{
+      const gaps=st.seen.slice(1).map((v,i)=>v-st.seen[i]);
+      st.currentGap=st.seen.length?modelDraws.length-1-st.seen.at(-1):modelDraws.length;
+      st.avgGap=gaps.length?gaps.reduce((a,b)=>a+b,0)/gaps.length:Math.max(1,modelDraws.length);
+      st.similarity=st.seen.length?st.seen.reduce((sum,index)=>sum+similarityByDraw[index],0)/st.seen.length:0;
+      const prize=positionPrizeMetrics[pos].get(st.number)||{trials:0,wins:0,bestTierRank:null,bestTierName:"",lastWinIndex:-1,gapTotal:0,gapCount:0};
+      st.matePrizeTrials=prize.trials;
+      st.matePrizeWins=prize.wins;
+      st.bestPrizeTierRank=prize.bestTierRank;
+      st.bestPrizeTier=prize.bestTierName||"";
+      st.lastPrizeGap=prize.lastWinIndex>=0?modelDraws.length-1-prize.lastWinIndex:null;
+      st.avgPrizeGap=prize.gapCount?prize.gapTotal/prize.gapCount:null;
+      const gapRatio=st.currentGap/Math.max(1,st.avgGap);
+      st.gapFit=1/(1+Math.abs(1-gapRatio));
+      const prizeRate=prize.trials?prize.wins/prize.trials:0;
+      const tierQuality=prize.bestTierRank==null?0:(tierRankCount-prize.bestTierRank+1)/tierRankCount;
+      const prizeGapFit=st.avgPrizeGap>0&&st.lastPrizeGap!=null?1/(1+Math.abs(1-st.lastPrizeGap/st.avgPrizeGap)):0;
+      st.matePrizeScore=.55*prizeRate+.30*tierQuality+.15*prizeGapFit;
+      const frequencyScore=st.calls/Math.max(1,modelDraws.length);
+      st.score=.15*frequencyScore+.40*st.similarity+.20*st.gapFit+.25*st.matePrizeScore;
+      return st;
+    });
+    const fraction=.64;
+    return {fraction,limit:Math.max(1,Math.floor(arr.length*fraction)),metrics:scored};
+  });
+  const actualCellCount=()=>positionActuals.map(x=>x.size);
+  const mateCellCount=()=>positionMates.map(x=>x.size);
+  const remainingFor=(pos)=>positionTargets[pos].limit-positionActuals[pos].size-positionMates[pos].size;
+  let processedDraws=0,stopped=false,stopDate="",stopSession="",stopReason="";
+  const addActual=(number,pos,drawIndex)=>{
+    const value=String(number);positionActuals[pos].add(value);
+    actualLast[pos].set(value,drawIndex);
+  };
+  const addMate=(number,pos)=>{
+    const value=String(number);if(!positionActuals[pos].has(value))positionMates[pos].add(value);
+  };
+  for(let index=draws.length-1;index>=0;index--){
+    const draw=draws[index];
+    const qualifyingMates=mateColumnOrderedCombos(game,draw.numbers).filter(m=>exactHistory.has(m.join(",")));
+    processedDraws++;
+    draw.numbers.forEach((n,pos)=>{if(positionActuals[pos].has(String(n))||remainingFor(pos)>0)addActual(n,pos,index);});
+    if(includeSpecial&&draw.special!=null){const pos=game.config.count;if(positionActuals[pos].has(String(draw.special))||remainingFor(pos)>0)addActual(draw.special,pos,index);}
+    for(const mate of qualifyingMates){
+      mate.forEach((n,pos)=>{
+        if(remainingFor(pos)<=0)return;
+        const st=positionTargets[pos].metrics[n-rangeFor(pos).min];
+        if(!st)return;
+        const keyN=String(n);
+        const prior=mateEvidence[pos].get(keyN)||{count:0,last:-1};
+        prior.count++;prior.last=Math.max(prior.last,index);mateEvidence[pos].set(keyN,prior);
+      });
+    }
+    if(positionTargets.every((t,pos)=>positionActuals[pos].size+positionMates[pos].size>=t.limit)){
+      stopped=true;stopDate=draw.date||"";stopSession=draw.originalSession||draw.aliasSession||"draw";
+      stopReason="Adaptive coverage target reached in every position";break;
+    }
+  }
+  // Rank mate candidates by call frequency, similarity, number gap fit, and tier evidence
+  // current gap is to the number's historical interval. Actuals always win.
+  for(let pos=0;pos<positionCount;pos++){
+    const ranked=[...mateEvidence[pos]].map(([value,evidence])=>{
+      const st=positionTargets[pos].metrics[Number(value)-rangeFor(pos).min];
+      const score=st.score;
+      return {value,score};
+    }).sort((a,b)=>b.score-a.score||Number(a.value)-Number(b.value));
+    for(const item of ranked){if(remainingFor(pos)<=0)break;if(!positionActuals[pos].has(item.value))positionMates[pos].add(item.value);}
+  }
+  // Keep normalized combo metadata aligned with the selected position cells.
+  for(let i=draws.length-1;i>=0;i--){
+    const draw=draws[i],cell=draw.numbers.slice().sort((a,b)=>a-b).join(""),ordered=draw.numbers.map(String).join("");
+    if(draw.numbers.every((n,pos)=>positionActuals[pos].has(String(n)))){
+      if(!actualOrders.has(cell))actualOrders.set(cell,new Set());actualOrders.get(cell).add(ordered);
+    }
+  }
+  const positionRecencyRanks=Array.from({length:positionCount},(_,pos)=>{
+    const range=rangeFor(pos);
+    const lastSeen=new Map();
+    draws.forEach((draw,index)=>{
+      const value=pos===game.config.count&&includeSpecial?draw.special:draw.numbers[pos];
+      if(value!=null)lastSeen.set(value,index);
+    });
+    // Rank every possible value. Seen numbers go newest to oldest; never-seen
+    // values follow at the bottom in ascending numeric order.
+    const ordered=Array.from({length:range.max-range.min+1},(_,i)=>range.min+i)
+      .sort((a,b)=>(lastSeen.get(b)??-1)-(lastSeen.get(a)??-1)||a-b);
+    return Object.fromEntries(ordered.map((number,rank)=>[String(number),rank+1]));
+  });
+  const positionPrizeEvidence=positionTargets.map(target=>Object.fromEntries(
+    target.metrics.map(st=>[String(st.number),{
+      trials:st.matePrizeTrials,wins:st.matePrizeWins,bestTier:st.bestPrizeTier,
+      averageGap:st.avgPrizeGap,currentGap:st.lastPrizeGap,similarity:st.similarity
+    }])
+  ));
+  const serialize=map=>Object.fromEntries([...map].map(([k,v])=>[k,[...v].sort()]));
+  const positionActualArrays=positionActuals.map(x=>[...x].map(Number).sort((a,b)=>a-b));
+  const positionMateArrays=positionMates.map(x=>[...x].map(Number).sort((a,b)=>a-b));
+  // FRESH means outside this position's active Actual + Mate coverage.
+  // It is not an all-time never-drawn test: every Pick 3/Daily 4 digit has
+  // appeared historically, but some values remain outside current coverage.
+  const positionFreshValues=positionActualArrays.map((actualValues,pos)=>{
+    const covered=new Set([...actualValues,...positionMateArrays[pos]].map(String));
+    const range=rangeFor(pos);
+    return Array.from({length:range.max-range.min+1},(_,i)=>String(range.min+i))
+      .filter(value=>!covered.has(value));
+  });
+  const actuals=normalized?[...new Set(positionActualArrays.flat().map(String))]:positionActualArrays.flat().map(String);
+  const mates=normalized?[...new Set(positionMateArrays.flat().map(String))]:positionMateArrays.flat().map(String);
+  const totalCells=stats.reduce((n,a)=>n+a.length,0);
+  const used=positionActuals.reduce((n,a)=>n+a.size,0)+positionMates.reduce((n,a)=>n+a.size,0);
+  const coverage=positionTargets.map((t,pos)=>({fraction:t.fraction,limit:t.limit,actual:positionActuals[pos].size,mates:positionMates[pos].size,remaining:Math.max(0,t.limit-positionActuals[pos].size-positionMates[pos].size)}));
+  return {
+    gameKey:key,normalized,totalCells,actuals,mates,
+    selectedSession,
+    positionActuals:positionActualArrays,positionMates:positionMateArrays,
+    positionLabels:Array.from({length:positionCount},(_,pos)=>pos===game.config.count&&includeSpecial?game.config.special.label:"Position "+(pos+1)),
+    positionRanges:Array.from({length:positionCount},(_,pos)=>rangeFor(pos)),
+    actualOrders:serialize(actualOrders),mateOrders:serialize(mateOrders),
+    processedDraws,historyDrawCount:draws.length,remaining:totalCells-used,
+    stopTarget:null,stopped,stopDate,stopSession,stopReason,
+    positionRecencyRanks,positionFreshValues,positionPrizeEvidence,matePrizeSummary,
+    scoringWeights:{frequency:0.15,similarity:0.40,numberGapFit:0.20,matePrizeTier:0.25},
+    coverage,coverageModel:"frequency-gap-similarity-mate-prize-tier"
+  };
+}
+
+function publishNumberGridHistory() {
+  const frame = document.getElementById("numberGridFrame");
+  if (!frame?.contentWindow || !state.games.size) return;
+  const games = {};
+  for (const game of state.games.values()) {
+    const key = game.config.key;
+    const throughIndex = key === state.gameKey ? state.selectedIndex : game.draws.length - 1;
+    const cacheKey = key + ":" + throughIndex;
+    if (!state.numberGridHistoryCache.has(cacheKey)) {
+      state.numberGridHistoryCache.set(cacheKey, buildNumberGridHistory(game, throughIndex));
+    }
+    games[key] = state.numberGridHistoryCache.get(cacheKey);
+  }
+  frame.contentWindow.postMessage({
+    type: "combo-piece-actual-mates",
+    selectedGameKey: state.gameKey,
+    selectedIndex: state.selectedIndex,
+    selectedDate: selectedDraw(currentGame())?.date || "",
+    selectedSession: selectedDraw(currentGame())?.originalSession || "draw",
+    games,
+  }, "*");
+}
 function render() {
   renderGameTabs();
   renderGameHeading();
   renderFeatureTabs();
   renderFeature();
+  publishNumberGridHistory();
 }
 
 function renderGameTabs() {
@@ -468,15 +994,22 @@ function renderGameHeading() {
 }
 
 function renderFeatureTabs() {
+  const isSmallSumGame = ["pick3", "daily4"].includes(state.gameKey);
   const tabs = [
+    ...(isSmallSumGame ? [["sumAssumption", "Sum Assumption"]] : []),
     ["dial", "Sliding Dial"],
-    ["historyStudy", "History Study"],
     ["received", "By Order Received"],
-    ...( ["pick3", "daily4"].includes(state.gameKey) ? [["straight", "Straight Sliding Dial"], ["boxed", "Box Sliding Dial"]] : [] ),
+    ["order", "Slide by Order"],
+    ...(isSmallSumGame ? [
+      ["straight", "Straight Sliding Dial"], ["boxed", "Box Sliding Dial"]
+    ] : []),
     ["diy", "DIY Sliding Dial"],
     ["assumptions", "Number Gaps"],
     ["playable", "Playable Assumptions"],
     ["templates", "Coordinate Templates"],
+    ...(isSmallSumGame ? [
+      ["sumSliding", "Sliding Sum"], ["sumOrder", "Sum by Order"], ["sumGap", "Sum Gap"]
+    ] : []),
   ];
   featureTabs.innerHTML = tabs.map(([key, label]) => `
     <button type="button" data-feature="${key}" class="${state.feature === key ? "active" : ""}">${esc(label)}</button>
@@ -492,8 +1025,11 @@ function renderFeature() {
   }
   const renderers = {
     dial: renderDial,
-    historyStudy: renderHistoryStudy,
     received: renderReceivedOrder,
+    sumSliding: renderSlidingSum,
+    sumOrder: renderSumByOrder,
+    sumGap: renderSumGap,
+    sumAssumption: renderSumAssumption,
     straight: () => renderSeedDialPage("straight"),
     boxed: () => renderSeedDialPage("boxed"),
     diy: renderDIYSlidingDial,
@@ -576,6 +1112,187 @@ function renderSumFamily() {
     </section>`;
 }
 
+
+function buildSessionSumRows(game) {
+  const { config, draws } = game;
+  const maxSum = config.count * config.max;
+  const scopedDraws = draws.slice(0, Math.max(0, state.selectedIndex));
+  return config.sessions.map(session => {
+    const entries = [];
+    const stats = Array.from({ length: maxSum + 1 }, (_, sum) => ({
+      sum, calls: 0, lastDate: "", lastSequence: 0, gaps: [], currentGap: 0,
+      typicalGap: null, averageGap: null, rank: 0, score: 0,
+    }));
+    for (const draw of scopedDraws) {
+      if (drawSessionKey(game, draw) !== session) continue;
+      const sessionSequence = entries.length + 1;
+      const entry = { sum: draw.sum, date: draw.date, combo: draw.combo, sequence: sessionSequence, globalSequence: draw.sequence };
+      entries.push(entry);
+      const stat = stats[draw.sum];
+      if (!stat) continue;
+      if (stat.lastSequence) stat.gaps.push(sessionSequence - stat.lastSequence);
+      stat.calls++;
+      stat.lastSequence = sessionSequence;
+      stat.lastDate = draw.date;
+    }
+    for (const stat of stats) {
+      stat.currentGap = stat.lastSequence ? entries.length - stat.lastSequence : entries.length;
+      if (stat.gaps.length) {
+        const sorted = stat.gaps.slice().sort((a, b) => a - b);
+        const mid = Math.floor(sorted.length / 2);
+        stat.typicalGap = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+        stat.averageGap = stat.gaps.reduce((total, gap) => total + gap, 0) / stat.gaps.length;
+      }
+    }
+    const maxCalls = Math.max(1, ...stats.map(stat => stat.calls));
+    for (const stat of stats) {
+      const frequencyFit = stat.calls / maxCalls;
+      const gapFit = stat.typicalGap == null ? 0 : 1 / (1 + Math.abs(stat.currentGap - stat.typicalGap) / Math.max(1, stat.typicalGap));
+      stat.score = stat.gaps.length ? (frequencyFit * 0.5 + gapFit * 0.5) : 0;
+    }
+    const ranked = stats.slice().sort((a, b) => b.score - a.score || b.calls - a.calls || a.sum - b.sum);
+    ranked.forEach((stat, index) => { stat.rank = index + 1; });
+    return { session, entries, drawCount: entries.length, stats, ranked, latest: entries.at(-1) || null };
+  });
+}
+
+
+
+
+function normalizedCombinationsForSum(game, targetSum) {
+  const count = game.config.count;
+  const results = [];
+  const visit = (prefix, minimumDigit, remaining) => {
+    const slots = count - prefix.length;
+    if (slots === 0) {
+      if (remaining === 0) results.push(prefix.join(""));
+      return;
+    }
+    for (let digit = minimumDigit; digit <= 9; digit++) {
+      const next = remaining - digit;
+      const rest = slots - 1;
+      if (next < digit * rest || next > 9 * rest) continue;
+      visit(prefix.concat(digit), digit, next);
+    }
+  };
+  visit([], 0, targetSum);
+  return results;
+}
+
+function openNormalizedSumPopup(sum, session) {
+  const game = currentGame();
+  if (!game || !["pick3", "daily4"].includes(game.config.key)) return;
+  const combos = normalizedCombinationsForSum(game, sum);
+  document.getElementById("sumGroupPopup")?.remove();
+  const popup = document.createElement("div");
+  popup.id = "sumGroupPopup";
+  popup.className = "sum-group-backdrop";
+  const title = `Sum ${sum} · ${game.config.title} · ${sessionLabel({ originalSession: session })}`;
+  const chips = combos.map(combo => `<span class="sum-normalized-combo">${esc(combo)}</span>`).join("");
+  popup.innerHTML = `<section class="sum-group-dialog" role="dialog" aria-modal="true" aria-labelledby="sumGroupTitle">
+    <header class="sum-group-header"><div><h3 id="sumGroupTitle">${esc(title)}</h3><small>${combos.length} normalized combinations</small></div>
+      <button type="button" class="sum-group-close" data-sum-popup-close aria-label="Close normalized combinations">×</button>
+    </header>
+    <div class="sum-group-list">${chips || '<span class="sum-group-empty">No normalized combinations for this sum.</span>'}</div>
+  </section>`;
+  featureContent.append(popup);
+  popup.querySelector("[data-sum-popup-close]")?.focus();
+}
+
+function sumsLatestFirst(stats) {
+  return stats.slice().sort((a, b) =>
+    (b.lastSequence || 0) - (a.lastSequence || 0) || a.sum - b.sum
+  );
+}
+
+function sumDateLabel(dateText) {
+  const match = String(dateText || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match ? `${match[2]}/${match[3]}/${match[1]}` : "Never";
+}
+
+function sumSessionRow(label, content, extraClass = "") {
+  const safeLabel = esc(label);
+  const displayLabel = esc(sessionLabel({ originalSession: label }));
+  const selectedGame = currentGame();
+  const activeSession = drawSessionKey(selectedGame, selectedDraw(selectedGame));
+  const isSelectedSession = label === activeSession;
+  return `<div class="sum-session-row ${extraClass} ${isSelectedSession ? "current-session" : ""}" data-sum-session-row="${safeLabel}" ${isSelectedSession ? 'aria-current="true"' : ""}>
+    <div class="sum-session-label"><b>${displayLabel}${isSelectedSession ? ' · CURRENT' : ""}</b>
+      <span class="sum-session-controls">
+        <button type="button" class="sum-slide-btn" data-sum-session="${safeLabel}" data-sum-move="first" title="First sum">⏮</button>
+        <button type="button" class="sum-slide-btn" data-sum-session="${safeLabel}" data-sum-move="left" title="Slide left">‹</button>
+        <button type="button" class="sum-slide-btn" data-sum-session="${safeLabel}" data-sum-move="right" title="Slide right">›</button>
+        <button type="button" class="sum-slide-btn" data-sum-session="${safeLabel}" data-sum-move="last" title="Last sum">⏭</button>
+      </span>
+    </div>
+    <div class="sum-session-track" data-sum-track="${safeLabel}">${content}</div>
+  </div>`;
+}
+
+function renderSlidingSum() {
+  const game = currentGame();
+  const rows = buildSessionSumRows(game);
+  const maxSum = game.config.count * game.config.max;
+  const body = rows.map(row => {
+    const cells = sumsLatestFirst(row.stats).map(stat => {
+      const active = row.latest?.sum === stat.sum;
+      const title = `Sum ${stat.sum} · ${stat.calls} calls · current gap ${stat.currentGap} · last ${stat.lastDate || "Never"}`;
+      return `<div class="sum-value-cell sum-group-trigger ${active ? "is-latest" : ""}" role="button" tabindex="0" data-sum-group="${stat.sum}" data-sum-session="${esc(row.session)}" title="${esc(title)} · Open normalized combinations"><b>${stat.sum}</b><small>${stat.calls} calls</small><small class="sum-last-date">${esc(sumDateLabel(stat.lastDate))}</small></div>`;
+    }).join("");
+    return sumSessionRow(row.session, cells, "sum-range-row");
+  }).join("");
+  featureContent.innerHTML = `<section class="panel fill-panel"><h3>Sliding Sum · 0–${maxSum}</h3><div class="sum-session-board">${body}</div></section>`;
+}
+
+function renderSumByOrder() {
+  const game = currentGame();
+  const rows = buildSessionSumRows(game);
+  const pageSize = 24;
+  const key = game.config.key;
+  const page = state.sumOrderPages.get(key) || 0;
+  const totalPages = Math.max(1, ...rows.map(row => Math.ceil(row.entries.length / pageSize)));
+  const body = rows.map(row => {
+    const rowPages = Math.max(1, Math.ceil(row.entries.length / pageSize));
+    const rowPage = Math.min(page, rowPages - 1);
+    const end = Math.max(0, row.entries.length - rowPage * pageSize);
+    const start = Math.max(0, end - pageSize);
+    const cells = row.entries.slice(start, end).reverse().map(entry =>
+      `<div class="sum-order-cell sum-group-trigger" role="button" tabindex="0" data-sum-group="${entry.sum}" data-sum-session="${esc(row.session)}" title="${esc(entry.date)} · ${esc(entry.combo)} · session draw ${entry.sequence} · overall draw ${entry.globalSequence} · Open normalized combinations"><b>${entry.sum}</b><small class="sum-last-date">${esc(sumDateLabel(entry.date))}</small><small>#${entry.sequence}</small></div>`
+    ).join("") || `<span class="sum-empty">—</span>`;
+    return sumSessionRow(row.session, cells, "sum-order-row");
+  }).join("");
+  featureContent.innerHTML = `<section class="panel fill-panel"><h3>Sum by Order</h3><div class="toolbar"><button type="button" class="button" data-action="sum-order-newer" ${page === 0 ? "disabled" : ""}>Newer</button><span class="muted">Page ${page + 1} of ${totalPages}</span><button type="button" class="button" data-action="sum-order-older" ${page >= totalPages - 1 ? "disabled" : ""}>Older</button></div><div class="sum-session-board">${body}</div></section>`;
+}
+
+function renderSumGap() {
+  const game = currentGame();
+  const rows = buildSessionSumRows(game);
+  const maxSum = game.config.count * game.config.max;
+  const body = rows.map(row => {
+    const cells = sumsLatestFirst(row.stats).map(stat => {
+      const typical = stat.typicalGap == null ? "—" : Number.isInteger(stat.typicalGap) ? stat.typicalGap : stat.typicalGap.toFixed(1);
+      const title = `Sum ${stat.sum} · ${stat.calls} calls · last ${stat.lastDate || "Never"} · current gap ${stat.currentGap} · median gap ${typical} · ${stat.gaps.length} intervals`;
+      return `<div class="sum-gap-cell sum-group-trigger ${row.latest?.sum === stat.sum ? "is-latest" : ""}" role="button" tabindex="0" data-sum-group="${stat.sum}" data-sum-session="${esc(row.session)}" title="${esc(title)} · Open normalized combinations"><b>${stat.sum}</b><strong>${stat.currentGap}</strong><small>Typical ${typical}</small><small class="sum-last-date">${esc(sumDateLabel(stat.lastDate))}</small></div>`;
+    }).join("");
+    return sumSessionRow(row.session, cells, "sum-gap-row");
+  }).join("");
+  featureContent.innerHTML = `<section class="panel fill-panel"><h3>Sum Gap · 0–${maxSum}</h3><div class="sum-session-board">${body}</div></section>`;
+}
+
+function renderSumAssumption() {
+  const game = currentGame();
+  const rows = buildSessionSumRows(game);
+  const maxSum = game.config.count * game.config.max;
+  const body = rows.map(row => {
+    const cells = sumsLatestFirst(row.stats).map(stat => {
+      const title = `Sum ${stat.sum} · rank ${stat.rank} · calls ${stat.calls} · current gap ${stat.currentGap} · median gap ${stat.typicalGap == null ? "not established" : stat.typicalGap} · historical fit index ${(stat.score * 100).toFixed(1)}`;
+      return `<div class="sum-assumption-cell sum-group-trigger ${stat.rank <= 5 && stat.calls ? "top-ranked" : ""} ${row.latest?.sum === stat.sum ? "is-latest" : ""}" role="button" tabindex="0" data-sum-group="${stat.sum}" data-sum-session="${esc(row.session)}" title="${esc(title)} · Open normalized combinations"><small>#${stat.rank}</small><b>${stat.sum}</b><small>${stat.calls} calls</small><small class="sum-last-date">${esc(sumDateLabel(stat.lastDate))}</small></div>`;
+    }).join("");
+    return sumSessionRow(row.session, cells, "sum-assumption-row");
+  }).join("");
+  featureContent.innerHTML = drawControls(game) + `<section class="panel fill-panel"><h3>Sum Assumption · 0–${maxSum}</h3><p class="panel-note">Each row is calculated only from its own session. The row marked CURRENT is the selected drawing session; the selected result is held out, so the ranking uses earlier drawings only.</p><div class="sum-session-board">${body}</div></section>`;
+}
+
 function renderReceivedOrder() {
   const game = currentGame();
   const draws = game.draws;
@@ -586,29 +1303,21 @@ function renderReceivedOrder() {
   const start = Math.max(0, end - pageSize);
   const visible = draws.slice(start, end).reverse();
   const totalPages = Math.max(1, Math.ceil(draws.length / pageSize));
-  const seedGroupRow = ["pick3", "daily4"].includes(game.config.key)
-    ? (() => {
-        const cells = visible.map(draw => {
-          const drawIndex = draws.indexOf(draw);
-          const previousDraw = drawIndex > 0 ? draws[drawIndex - 1] : null;
-          const groups = Array.from({ length: game.config.count }, (_, position) => {
-            const number = draw.numbers?.[position];
-            const previousNumber = previousDraw?.numbers?.[position];
-            return number == null || previousNumber == null ? "—" : String(Math.abs(number - previousNumber) % 10);
-          });
-          const sequence = groups.join(" · ");
-          return `<div class="received-order-cell seed-group-cell" title="Draw ${draw.sequence} · ${esc(draw.date)} · Seed group sequence: ${sequence}"><b>${sequence}</b><small>Seed groups</small><small>${esc(draw.date)}</small><small>${esc(sessionLabel(draw))}</small><small class="received-sequence">Draw #${draw.sequence}</small></div>`;
-        }).join("");
-        return `<div class="received-order-row seed-group-row"><div class="received-order-label"><strong>Seed Group</strong><small>Position groups</small></div><div class="received-order-track">${cells || '<span class="muted">No draws loaded.</span>'}</div></div>`;
-      })()
-    : "";
   const rows = Array.from({ length: game.config.count + (game.config.special ? 1 : 0) }, (_, position) => {
     const isSpecial = position === game.config.count && Boolean(game.config.special);
     const label = isSpecial ? game.config.special.label : `P${position + 1}`;
     const cells = visible.map(draw => {
       const number = isSpecial ? draw.special : draw.numbers?.[position];
       const drawIndex = draws.indexOf(draw);
-      const previousDraw = drawIndex > 0 ? draws[drawIndex - 1] : null;
+      const drawSession = draw.originalSession || "draw";
+      let previousDraw = null;
+      for (let priorIndex = drawIndex - 1; priorIndex >= 0; priorIndex--) {
+        const candidate = draws[priorIndex];
+        if ((candidate.originalSession || "draw") === drawSession) {
+          previousDraw = candidate;
+          break;
+        }
+      }
       const previousNumber = previousDraw ? (isSpecial ? previousDraw.special : previousDraw.numbers?.[position]) : null;
       const rawGap = number == null || previousNumber == null ? null : Math.abs(number - previousNumber);
       const gapGroup = rawGap == null ? null : rawGap % 10;
@@ -617,7 +1326,7 @@ function renderReceivedOrder() {
     }).join("");
     return `<div class="received-order-row"><div class="received-order-label"><strong>${esc(label)}</strong><small>${isSpecial ? "Special" : "Position " + (position + 1)}</small></div><div class="received-order-track">${cells || '<span class="muted">No draws loaded.</span>'}</div></div>`;
   }).join("");
-  featureContent.innerHTML = `<section class="panel"><h3>By Order Received</h3><p class="panel-note">Each cell shows the absolute difference from the previous draw in the same position, grouped by its last digit (0–9). The actual number that appeared is printed in the cell; hover for the previous number and full gap. The first historical draw has no previous gap. Newest draw is first on the left.</p><div class="toolbar"><button type="button" class="button" data-action="received-newer" ${page === 0 ? "disabled" : ""}>Newer draws</button><span class="muted">Page ${page + 1} of ${totalPages} · draws ${start + 1}–${end} of ${draws.length}</span><button type="button" class="button" data-action="received-older" ${end <= pageSize ? "disabled" : ""}>Older draws</button><button type="button" class="button" data-action="received-oldest" ${page >= totalPages - 1 ? "disabled" : ""}>Oldest</button><button type="button" class="button" data-action="received-latest">Latest</button></div><p class="summary-line">${draws.length.toLocaleString()} chronological draws · ${pageSize} draws per page · newest first</p><div class="received-order-board">${seedGroupRow}${rows}</div></section>`;
+  featureContent.innerHTML = `<section class="panel"><h3>By Order Received</h3><p class="panel-note">Each cell shows the absolute difference from the previous draw in the same position and the same session, grouped by its last digit (0–9). The actual number that appeared is printed in the cell; hover for the previous number and full gap. The first historical draw has no previous gap. Newest draw is first on the left.</p><div class="toolbar"><button type="button" class="button" data-action="received-newer" ${page === 0 ? "disabled" : ""}>Newer draws</button><span class="muted">Page ${page + 1} of ${totalPages} · draws ${start + 1}–${end} of ${draws.length}</span><button type="button" class="button" data-action="received-older" ${end <= pageSize ? "disabled" : ""}>Older draws</button><button type="button" class="button" data-action="received-oldest" ${page >= totalPages - 1 ? "disabled" : ""}>Oldest</button><button type="button" class="button" data-action="received-latest">Latest</button></div><p class="summary-line">${draws.length.toLocaleString()} chronological draws · ${pageSize} draws per page · newest first</p><div class="received-order-board">${rows}</div></section>`;
 }
 
 function renderHistory() {
@@ -737,8 +1446,505 @@ function renderSeedDialPage(kind) {
     return;
   }
   const rows = seedDialRows(game, seed).filter(row => row.status.type === kind);
-  const body = rows.map((row, i) => '<tr><td>' + (i + 1) + '</td><td>' + (row.offset + 1) + '</td><td class="number">' + esc(formatCombo(game, row.numbers)) + '</td><td>' + esc(row.status.label) + '</td><td>' + row.numbers.reduce((a,b)=>a+b,0) + '</td></tr>').join("");
-  featureContent.innerHTML = drawControls(game) + '<section class="panel"><h3>' + (kind === "straight" ? "Straight" : "Box") + ' Sliding Dial</h3><p class="panel-note">Seed: <strong>' + esc(formatCombo(game, seed)) + '</strong>. These are complete combinations generated from the seed by shifting every digit position together. Straight pages show exact positional historical matches; Box pages show the same digits in a different order. This is historical classification, not a forecast.</p><div class="toolbar"><button class="button" data-action="seed-open-diy">Edit seed</button><button class="button" data-action="seed-use-selected">Use selected drawing as seed</button></div><div class="grid-scroll"><table><thead><tr><th>#</th><th>Shift</th><th>Combination</th><th>Latest match</th><th>Sum</th></tr></thead><tbody>' + (body || '<tr><td colspan="5" class="empty">No ' + kind + ' matches in this seed dial.</td></tr>') + '</tbody></table></div></section>';
+  const body = rows.map((row, i) => '<tr><td>' + (i + 1) + '</td><td>' + (row.offset + 1) + '</td><td class="number">' + esc(formatCombo(game, row.numbers)) + '</td><td>' + esc(row.status.label) + '</td><td data-sort-value="' + esc(row.status.date||"") + '">' + (row.status.date?esc(row.status.date):"—") + '</td><td>' + row.numbers.reduce((a,b)=>a+b,0) + '</td></tr>').join("");
+  featureContent.innerHTML = drawControls(game) + '<section class="panel"><h3>' + (kind === "straight" ? "Straight" : "Box") + ' Sliding Dial</h3><p class="panel-note">Seed: <strong>' + esc(formatCombo(game, seed)) + '</strong>. These are complete combinations generated from the seed by shifting every digit position together. Straight pages show exact positional historical matches; Box pages show the same digits in a different order. This is historical classification, not a forecast.</p><div class="toolbar"><button class="button" data-action="seed-open-diy">Edit seed</button><button class="button" data-action="seed-use-selected">Use selected drawing as seed</button></div><div class="grid-scroll"><table><thead><tr><th>#</th><th>Shift</th><th>Combination</th><th>History status</th><th>Last Seen</th><th>Sum</th></tr></thead><tbody>' + (body || '<tr><td colspan="6" class="empty">No ' + kind + ' matches in this seed dial.</td></tr>') + '</tbody></table></div></section>';
+}
+
+
+const DIY_LIBRARY_PAGE_SIZE = 100;
+
+function diyChoose(n, r) {
+  if (r < 0 || n < 0 || r > n) return 0;
+  r = Math.min(r, n-r);
+  let total = 1;
+  for (let i = 1; i <= r; i++) total = total * (n-r+i) / i;
+  return Math.round(total);
+}
+
+function diyCombinationAtRank(n, r, rank) {
+  const total = diyChoose(n,r);
+  if (!Number.isInteger(rank) || rank < 0 || rank >= total) return null;
+  const result = [];
+  let next = 1;
+  let remainingRank = rank;
+  for (let position = 0; position < r; position++) {
+    const remaining = r-position-1;
+    const lastPossible = n-remaining;
+    let selected = false;
+    for (let value = next; value <= lastPossible; value++) {
+      const block = diyChoose(n-value,remaining);
+      if (remainingRank < block) {
+        result.push(value);
+        next = value+1;
+        selected = true;
+        break;
+      }
+      remainingRank -= block;
+    }
+    if (!selected) return null;
+  }
+  return result;
+}
+
+function diyEndGroupMaximums(game, endDigit) {
+  const {min,max,count}=game.config;
+  const firstMaximum=min+count-1;
+  return Array.from({length:Math.max(0,max-firstMaximum+1)},(_,index)=>firstMaximum+index)
+    .filter(maximum=>maximum%10===endDigit);
+}
+
+function diyEndGroupPossibleCount(game, endDigit) {
+  const {min,count}=game.config;
+  return diyEndGroupMaximums(game,endDigit)
+    .reduce((sum,maximum)=>sum+diyChoose(maximum-min,count-1),0);
+}
+
+function diyEndGroupPage(game, endDigit, page, pageSize=DIY_LIBRARY_PAGE_SIZE) {
+  const {min,count}=game.config;
+  let skip=page*pageSize;
+  const result=[];
+  for (const maximum of diyEndGroupMaximums(game,endDigit)) {
+    const block=diyChoose(maximum-min,count-1);
+    if (skip>=block) { skip-=block; continue; }
+    const startRank=skip;
+    skip=0;
+    const take=Math.min(block-startRank,pageSize-result.length);
+    for(let offset=0;offset<take;offset++) {
+      const firstNumbers=diyCombinationAtRank(maximum-min,count-1,startRank+offset);
+      if(firstNumbers) result.push([...firstNumbers.map(number=>number+min-1),maximum]);
+    }
+    if(result.length>=pageSize) break;
+  }
+  return result;
+}
+
+function diyEndingDigitAssumption(game, endGroup, targetEndingDigit) {
+  // Hold out the selected drawing; use only earlier main-number drawings.
+  const {count}=game.config;
+  const priorDraws=game.draws.slice(0,Math.max(0,state.selectedIndex));
+  const groupDraws=[];
+  for (const draw of priorDraws) {
+    if (!draw.numbers || draw.numbers.length!==count) continue;
+    const sorted=draw.numbers.slice().sort((a,b)=>a-b);
+    if (sorted.at(-1)%10!==endGroup) continue;
+    groupDraws.push({
+      count:sorted.filter(number=>number%10===targetEndingDigit).length,
+      date:draw.date||"",
+      session:draw.originalSession||"draw",
+    });
+  }
+  const buckets=Array.from({length:count+1},(_,numberCount)=>({
+    count:numberCount, times:0, share:0, currentGap:null, typicalGap:null,
+    lastSeen:"", lastSession:"", score:0, intervals:[],
+  }));
+  const positions=Array.from({length:count+1},()=>[]);
+  groupDraws.forEach((draw,index)=>{
+    if (positions[draw.count]) positions[draw.count].push(index);
+  });
+  const maxTimes=Math.max(1,...positions.map(items=>items.length));
+  for (let numberCount=0;numberCount<=count;numberCount++) {
+    const hits=positions[numberCount];
+    const bucket=buckets[numberCount];
+    bucket.times=hits.length;
+    bucket.share=groupDraws.length?100*hits.length/groupDraws.length:0;
+    if (hits.length) {
+      const lastIndex=hits.at(-1);
+      bucket.currentGap=groupDraws.length-1-lastIndex;
+      bucket.lastSeen=groupDraws[lastIndex].date;
+      bucket.lastSession=groupDraws[lastIndex].session;
+    } else {
+      bucket.currentGap=groupDraws.length;
+    }
+    if (hits.length>1) {
+      bucket.intervals=hits.slice(1).map((value,index)=>value-hits[index]);
+      bucket.typicalGap=bucket.intervals.reduce((sum,value)=>sum+value,0)/bucket.intervals.length;
+    }
+    const frequencyScore=45*bucket.times/maxTimes;
+    let gapFitScore=0;
+    let gapPressureScore=0;
+    if (bucket.typicalGap!=null && bucket.times>1) {
+      gapFitScore=35*Math.exp(-Math.abs(bucket.currentGap-bucket.typicalGap)/Math.max(1,bucket.typicalGap));
+      gapPressureScore=20*Math.min(bucket.currentGap/Math.max(1,bucket.typicalGap),1);
+    }
+    bucket.score=frequencyScore+gapFitScore+gapPressureScore;
+  }
+  const ranked=buckets.slice().sort((a,b)=>b.score-a.score||b.times-a.times||a.count-b.count);
+  return {
+    sampleSize:groupDraws.length,
+    targetDate:selectedDraw(game)?.date||"",
+    targetSession:selectedDraw(game)?.originalSession||"draw",
+    buckets:ranked,
+    top:ranked[0]||null,
+    scoring:"45% frequency fit + 35% typical-gap fit + 20% current-gap pressure; the score ranks historical patterns and is not a probability.",
+  };
+}
+
+function diyEndingDigitDistribution(game, endGroup, targetEndingDigit, stat) {
+  const {min,count}=game.config;
+  const buckets=Array.from({length:count+1},(_,numberCount)=>({count:numberCount,possible:0,distinct:0,occurrences:0}));
+  for (const maximum of diyEndGroupMaximums(game,endGroup)) {
+    const eligible=maximum-min;
+    let matching=0;
+    for (let number=min;number<maximum;number++) if (number%10===targetEndingDigit) matching++;
+    const other=eligible-matching;
+    const mandatory=maximum%10===targetEndingDigit?1:0;
+    for (let inDraw=0;inDraw<=count-1;inDraw++) {
+      const totalMatching=inDraw+mandatory;
+      if (inDraw>matching || (count-1-inDraw)>other) continue;
+      buckets[totalMatching].possible += diyChoose(matching,inDraw)*diyChoose(other,count-1-inDraw);
+    }
+  }
+  if (stat?.byCombo) {
+    for (const [identity,comboStat] of stat.byCombo) {
+      const numbers=identity.split(",").map(Number);
+      const matching=numbers.filter(number=>number%10===targetEndingDigit).length;
+      if (!buckets[matching]) continue;
+      buckets[matching].distinct++;
+      buckets[matching].occurrences += comboStat.count||0;
+    }
+  }
+  return buckets;
+}
+
+function diyNumberCoverage(game, endGroup, stat) {
+  const {min,max,count}=game.config;
+  const historical=Array.from({length:max-min+1},()=>({distinct:0,occurrences:0}));
+  if (stat?.byCombo) {
+    for (const [identity,comboStat] of stat.byCombo) {
+      for (const number of identity.split(",").map(Number)) {
+        if (number>=min && number<=max) {
+          historical[number-min].distinct++;
+          historical[number-min].occurrences += comboStat.count||0;
+        }
+      }
+    }
+  }
+  return Array.from({length:max-min+1},(_,index)=>{
+    const number=min+index;
+    let possible=0;
+    for (const maximum of diyEndGroupMaximums(game,endGroup)) {
+      if (number>maximum) continue;
+      possible += number===maximum
+        ? diyChoose(maximum-min,count-1)
+        : diyChoose(maximum-min-1,count-2);
+    }
+    return {number,possible,distinct:historical[index].distinct,occurrences:historical[index].occurrences};
+  });
+}
+
+function diyPatternSignature(numbers) {
+  const profile=Array(10).fill(0);
+  for (const number of numbers) profile[number%10]++;
+  return profile.join(",");
+}
+
+function diyConsecutiveCount(numbers) {
+  const sorted=numbers.slice().sort((a,b)=>a-b);
+  let count=0;
+  for(let index=1;index<sorted.length;index++) if(sorted[index]-sorted[index-1]===1) count++;
+  return count;
+}
+
+function diyHistoricalPatternModel(game,endGroup) {
+  const cacheKey=game.config.key+":"+endGroup+":"+state.selectedIndex;
+  const cached=state.diyLibraryPatternModels?.get(cacheKey);
+  if(cached) return cached;
+  const priorDraws=game.draws.slice(0,Math.max(0,state.selectedIndex));
+  const sums=[];
+  const consecutiveCounts=new Set();
+  const endProfiles=new Set();
+  let sampleSize=0;
+  for(const draw of priorDraws) {
+    if(!draw.numbers || draw.numbers.length!==game.config.count) continue;
+    const numbers=draw.numbers.slice().sort((a,b)=>a-b);
+    if(numbers.at(-1)%10!==endGroup) continue;
+    sampleSize++;
+    sums.push(numbers.reduce((total,value)=>total+value,0));
+    consecutiveCounts.add(diyConsecutiveCount(numbers));
+    endProfiles.add(diyPatternSignature(numbers));
+  }
+  sums.sort((a,b)=>a-b);
+  const quantile=(values,p)=>values.length?values[Math.floor((values.length-1)*p)]:null;
+  const model={
+    cacheKey,sampleSize,
+    sumLow:quantile(sums,.025),
+    sumHigh:quantile(sums,.975),
+    consecutiveCounts,
+    endProfiles,
+  };
+  if(!state.diyLibraryPatternModels) state.diyLibraryPatternModels=new Map();
+  state.diyLibraryPatternModels.set(cacheKey,model);
+  return model;
+}
+
+function diyEndProfileSimilar(numbers,observedProfiles) {
+  const profile=numbers.reduce((counts,number)=>{counts[number%10]++;return counts;},Array(10).fill(0));
+  const signature=profile.join(",");
+  if(observedProfiles.has(signature)) return true;
+  // Distance 1 means one number can move from one ending-digit bucket to
+  // another and the resulting 0–9 count profile matches a prior drawing.
+  for(let from=0;from<10;from++) {
+    if(profile[from]===0) continue;
+    profile[from]--;
+    for(let to=0;to<10;to++) {
+      if(to===from) continue;
+      profile[to]++;
+      if(observedProfiles.has(profile.join(","))) { profile[to]--; profile[from]++; return true; }
+      profile[to]--;
+    }
+    profile[from]++;
+  }
+  return false;
+}
+
+function diyScreenCombination(numbers,model,settings) {
+  const reasons=[];
+  if(settings.sum && model.sampleSize && (numbers.reduce((total,value)=>total+value,0)<model.sumLow || numbers.reduce((total,value)=>total+value,0)>model.sumHigh)) reasons.push("sum");
+  if(settings.consecutive && model.sampleSize && !model.consecutiveCounts.has(diyConsecutiveCount(numbers))) reasons.push("consecutive");
+  if(settings.ending && model.sampleSize && !diyEndProfileSimilar(numbers,model.endProfiles)) reasons.push("ending");
+  return reasons;
+}
+
+function diyEndGroupCombinationAtRank(game,endDigit,rank) {
+  const {min,count}=game.config;
+  for(const maximum of diyEndGroupMaximums(game,endDigit)) {
+    const block=diyChoose(maximum-min,count-1);
+    if(rank>=block) { rank-=block; continue; }
+    const leading=diyCombinationAtRank(maximum-min,count-1,rank);
+    return leading?[...leading.map(number=>number+min-1),maximum]:null;
+  }
+  return null;
+}
+
+function diyFilteredEndGroupPage(game,endDigit,page,model,settings,cacheKey,pageSize=DIY_LIBRARY_PAGE_SIZE) {
+  if(!state.diyLibraryFilteredPages) state.diyLibraryFilteredPages=new Map();
+  const pages=state.diyLibraryFilteredPages.get(cacheKey)||[];
+  const possible=diyEndGroupPossibleCount(game,endDigit);
+  while(pages.length<=page) {
+    const previous=pages.at(-1);
+    const startRank=previous?previous.nextRank:0;
+    const acceptedBefore=previous?previous.acceptedThrough:0;
+    let rank=startRank;
+    const combinations=[];
+    const blocked={sum:0,consecutive:0,ending:0};
+    let scanned=0;
+    while(rank<possible && combinations.length<pageSize) {
+      const numbers=diyEndGroupCombinationAtRank(game,endDigit,rank);
+      if(!numbers) break;
+      const reasons=diyScreenCombination(numbers,model,settings);
+      if(!reasons.length) combinations.push(numbers);
+      else reasons.forEach(reason=>blocked[reason]++);
+      rank++;
+      scanned++;
+    }
+    pages.push({
+      combinations, startRank, nextRank:rank, acceptedBefore,
+      acceptedThrough:acceptedBefore+combinations.length,
+      scanned, blocked, hasNext:rank<possible,
+    });
+    if(rank>=possible) break;
+  }
+  state.diyLibraryFilteredPages.set(cacheKey,pages);
+  return pages[page]||{combinations:[],startRank:0,nextRank:0,acceptedBefore:0,acceptedThrough:0,scanned:0,blocked:{sum:0,consecutive:0,ending:0},hasNext:false};
+}
+
+function diyLibraryDrawnStats(game) {
+  const stats=new Map();
+  const key=game.config.key;
+  const {count}=game.config;
+  const positionSensitive=key==="pick3"||key==="daily4";
+  for(const draw of game.draws) {
+    if(!draw.numbers||draw.numbers.length!==count) continue;
+    const numbers=positionSensitive?draw.numbers.slice():draw.numbers.slice().sort((a,b)=>a-b);
+    const group=positionSensitive?"all":String(numbers.at(-1)%10);
+    const identity=positionSensitive?numbers.map(String).join(""):numbers.join(",");
+    let stat=stats.get(group);
+    if(!stat) { stat={occurrences:0,unique:new Set(),byCombo:new Map()}; stats.set(group,stat); }
+    stat.occurrences++;
+    stat.unique.add(identity);
+    const comboStat=stat.byCombo.get(identity)||{count:0,lastSeen:""};
+    comboStat.count++;
+    if(draw.date && (!comboStat.lastSeen || draw.date>comboStat.lastSeen)) comboStat.lastSeen=draw.date;
+    stat.byCombo.set(identity,comboStat);
+  }
+  return stats;
+}
+
+function diyLibrarySummary(possible,stat) {
+  const unique=stat?.unique.size||0;
+  const occurrences=stat?.occurrences||0;
+  return {
+    unique,
+    occurrences,
+    remaining:Math.max(0,possible-unique),
+  };
+}
+
+function renderDIYCombinationLibrary(game) {
+  const key=game.config.key;
+  const pageSize=DIY_LIBRARY_PAGE_SIZE;
+  const drawnStats=diyLibraryDrawnStats(game);
+
+  if(key==="pick3"||key==="daily4") {
+    const digits=game.config.count;
+    const possible=10**digits;
+    const search=(state.diyLibrarySearches.get(key)||"").replace(/[^0-9]/g,"").slice(0,digits);
+    const matches=[];
+    // The complete library is only 1,000 or 10,000 entries; enumerate in
+    // numeric order so 000/0000 remain intact and page boundaries are stable.
+    for(let value=0;value<possible;value++) {
+      const combo=String(value).padStart(digits,"0");
+      if(!search||combo.includes(search)) matches.push(combo);
+    }
+    const totalPages=Math.max(1,Math.ceil(matches.length/pageSize));
+    const page=Math.max(0,Math.min(totalPages-1,state.diyLibraryPages.get(key)||0));
+    state.diyLibraryPages.set(key,page);
+    const start=page*pageSize;
+    const visible=matches.slice(start,start+pageSize);
+    const stat=drawnStats.get("all");
+    const counts=diyLibrarySummary(possible,stat);
+    const rows=visible.map((combo,index)=>{
+      const comboStat=stat?.byCombo.get(combo);
+      const occurrences=comboStat?.count||0;
+      const lastSeen=comboStat?.lastSeen||"";
+      return '<tr><td>'+(start+index+1).toLocaleString()+'</td>'+
+        '<td class="number diy-library-combo">'+combo+'</td>'+
+        '<td>'+occurrences.toLocaleString()+'</td>'+
+        '<td data-sort-value="'+esc(lastSeen)+'">'+(lastSeen?esc(lastSeen):"—")+'</td>'+
+        '<td><button type="button" class="button" data-diy-library-load="1" data-diy-library-kind="digits" data-diy-library-combo="'+combo+'">Load as Seed</button></td></tr>';
+    }).join("");
+    return '<section class="panel diy-combination-library">'+
+      '<div class="toolbar"><h4>Complete Combination Library</h4><span class="muted">'+possible.toLocaleString()+' possible</span></div>'+
+      '<p class="panel-note">'+game.config.title+' library: every ordered digit sequence from '+
+      String(0).padStart(digits,"0")+' through '+String(possible-1).padStart(digits,"0")+
+      ', including repeats and leading zeroes. Drawn counts use the loaded history across all available sessions.</p>'+
+      '<div class="diy-library-summary">'+
+      '<div><small>Possible</small><b>'+possible.toLocaleString()+'</b></div>'+
+      '<div><small>Distinct drawn</small><b>'+counts.unique.toLocaleString()+'</b></div>'+
+      '<div><small>Draw occurrences</small><b>'+counts.occurrences.toLocaleString()+'</b></div>'+
+      '<div><small>Not yet drawn</small><b>'+counts.remaining.toLocaleString()+'</b></div></div>'+
+      '<div class="toolbar"><label for="diyLibrarySearch">Find sequence</label>'+
+      '<input id="diyLibrarySearch" type="search" inputmode="numeric" maxlength="'+digits+
+      '" value="'+esc(search)+'" placeholder="Optional digit filter">'+
+      '<span class="muted">'+matches.length.toLocaleString()+' matches</span></div>'+
+      '<div class="toolbar"><button type="button" class="button" data-diy-library-page="prev" '+(page<=0?'disabled':'')+'>Previous 100</button>'+
+      '<span class="muted">Page '+(page+1).toLocaleString()+' of '+totalPages.toLocaleString()+
+      ' · '+(matches.length?(start+1).toLocaleString()+'–'+(start+visible.length).toLocaleString():'0')+'</span>'+
+      '<button type="button" class="button" data-diy-library-page="next" '+((page+1)*pageSize>=matches.length?'disabled':'')+'>Next 100</button></div>'+
+      '<div class="grid-scroll diy-library-scroll"><table><thead><tr><th>#</th><th>Combination</th><th>Times drawn</th><th>Last Seen</th><th></th></tr></thead><tbody>'+
+      (rows||'<tr><td colspan="5" class="empty">No combinations match this search.</td></tr>')+
+      '</tbody></table></div></section>';
+  }
+
+  if(key!=="pick3"&&key!=="daily4") {
+    const selectedGroup=state.diyLibraryGroups.has(key)?state.diyLibraryGroups.get(key):0;
+    state.diyLibraryGroups.set(key,selectedGroup);
+    const pageKey=key+":"+selectedGroup;
+    const view=state.diyLibraryViews.get(pageKey)||"all";
+    const showDrawnOnly=view==="drawn";
+    const sortDirection=state.diyLibrarySorts.get(pageKey)||"desc";
+    const screenSettings=state.diyLibraryPatternFilters.get(pageKey)||{sum:true,consecutive:true,ending:true};
+    const screenModel=diyHistoricalPatternModel(game,selectedGroup);
+    const screeningActive=!showDrawnOnly&&(screenSettings.sum||screenSettings.consecutive||screenSettings.ending);
+    const screenCacheKey=pageKey+":"+state.selectedIndex+":"+[screenSettings.sum?1:0,screenSettings.consecutive?1:0,screenSettings.ending?1:0].join("");
+    const possible=diyEndGroupPossibleCount(game,selectedGroup);
+    const stat=drawnStats.get(String(selectedGroup));
+    const counts=diyLibrarySummary(possible,stat);
+    const numberCoverage=diyNumberCoverage(game,selectedGroup,stat);
+    const endingDigitKey=pageKey;
+    const targetEndingDigit=state.diyLibraryEndingDigits.get(endingDigitKey)??0;
+    const endingDigitDistribution=diyEndingDigitDistribution(game,selectedGroup,targetEndingDigit,stat);
+    const endingDigitAssumption=diyEndingDigitAssumption(game,selectedGroup,targetEndingDigit);
+    const endingDigitNumbers=Array.from({length:game.config.max-game.config.min+1},(_,index)=>game.config.min+index).filter(number=>number%10===targetEndingDigit);
+    const totalAll=diyChoose(game.config.max-game.config.min+1,game.config.count);
+    // Each end-number group is indexed and sorted independently. Drawn-only
+    // mode sorts all historical entries in this group before pagination.
+    const drawnEntries=stat?[...stat.byCombo.entries()].map(([identity,comboStat])=>({
+      identity,
+      numbers:identity.split(",").map(Number),
+      count:comboStat.count||0,
+      lastSeen:comboStat.lastSeen||"",
+    })).sort((a,b)=>{
+      const dateOrder=a.lastSeen.localeCompare(b.lastSeen);
+      if(dateOrder) return sortDirection==="asc"?dateOrder:-dateOrder;
+      return b.count-a.count||a.identity.localeCompare(b.identity);
+    }):[];
+    const page=Math.max(0,state.diyLibraryPages.get(pageKey)||0);
+    state.diyLibraryPages.set(pageKey,page);
+    let filteredPage=null;
+    if(screeningActive) filteredPage=diyFilteredEndGroupPage(game,selectedGroup,page,screenModel,screenSettings,screenCacheKey,pageSize);
+    const viewCount=showDrawnOnly?drawnEntries.length:screeningActive?filteredPage.acceptedThrough:possible;
+    const totalPages=Math.max(1,Math.ceil(viewCount/pageSize));
+    const start=page*pageSize;
+    const drawnPage=showDrawnOnly?drawnEntries.slice(start,start+pageSize):null;
+    const combinations=showDrawnOnly?drawnPage.map(item=>item.numbers):screeningActive?filteredPage.combinations:diyEndGroupPage(game,selectedGroup,page,pageSize);
+    const hasNext=showDrawnOnly?(page+1)*pageSize<drawnEntries.length:screeningActive?filteredPage.hasNext:(page+1)*pageSize<possible;
+    const filteredPageBlocked=filteredPage?.blocked||{sum:0,consecutive:0,ending:0};
+    const rows=combinations.map((numbers,index)=>{
+      const drawnItem=showDrawnOnly?drawnPage[index]:null;
+      const identity=drawnItem?.identity||numbers.join(",");
+      const comboStat=drawnItem||stat?.byCombo.get(identity);
+      const occurrences=comboStat?.count||0;
+      const lastSeen=comboStat?.lastSeen||"";
+      const lastSeenLabel=lastSeen?esc(lastSeen):(occurrences?"Date unavailable":"Not drawn");
+      return '<tr><td>'+(start+index+1).toLocaleString()+'</td>'+
+        '<td class="number diy-library-combo">'+esc(formatCombo(game,numbers))+'</td>'+
+        '<td>'+(numbers.at(-1)%10)+'</td><td>'+occurrences.toLocaleString()+'</td>'+
+        '<td data-sort-value="'+esc(lastSeen)+'">'+lastSeenLabel+'</td>'+
+        '<td><button type="button" class="button" data-diy-library-load="1" data-diy-library-kind="numbers" data-diy-library-combo="'+identity+'">Load as Seed</button></td></tr>';
+    }).join("");
+    const groups=Array.from({length:10},(_,digit)=>{
+      const groupPossible=diyEndGroupPossibleCount(game,digit);
+      const groupStat=drawnStats.get(String(digit));
+      const groupCounts=diyLibrarySummary(groupPossible,groupStat);
+      return '<button type="button" class="diy-library-group '+(digit===selectedGroup?'active':'')+
+        '" data-diy-library-group="'+digit+'" aria-pressed="'+(digit===selectedGroup?'true':'false')+'">'+
+        '<b>End '+digit+'</b><small>Built '+groupPossible.toLocaleString()+'</small>'+
+        '<small>Unique drawn '+groupCounts.unique.toLocaleString()+'</small>'+
+        '<small>Occurrences '+groupCounts.occurrences.toLocaleString()+'</small></button>';
+    }).join("");
+    return '<section class="panel diy-combination-library">'+
+      '<div class="toolbar"><h4>'+esc(game.config.title)+' · Normalized Combination Library</h4><span class="muted">'+totalAll.toLocaleString()+' possible</span></div>'+
+      '<p class="panel-note">All '+game.config.count+'-number combinations from '+game.config.min+'–'+game.config.max+' are included and normalized in ascending order. End-number groups 0–9 are based on the largest main number in each combination. Each group is analyzed separately. Bonus and special balls are excluded from this main-number study.</p>'+
+      '<div class="diy-library-groups" aria-label="End-number groups">'+groups+'</div>'+
+      '<div class="diy-library-summary">'+
+      '<div><small>Possible in end '+selectedGroup+'</small><b>'+possible.toLocaleString()+'</b></div>'+
+      '<div><small>Distinct drawn</small><b>'+counts.unique.toLocaleString()+'</b></div>'+
+      '<div><small>Draw occurrences</small><b>'+counts.occurrences.toLocaleString()+'</b></div>'+
+      '<div><small>Not yet drawn</small><b>'+counts.remaining.toLocaleString()+'</b></div></div>'+
+      '<div class="toolbar diy-library-view-controls">'+
+      '<strong>End-number group '+selectedGroup+'</strong>'+
+      '<button type="button" class="button '+(showDrawnOnly?'active':'')+'" data-diy-library-view="drawn">Drawn only · '+drawnEntries.length.toLocaleString()+'</button>'+
+      '<button type="button" class="button '+(!showDrawnOnly?'active':'')+'" data-diy-library-view="all">All combinations</button>'+
+      (showDrawnOnly?'<button type="button" class="button" data-diy-library-sort="last-seen">Last Seen · '+(sortDirection==="desc"?"newest first":"oldest first")+'</button>':'')+
+      '<span class="muted">'+(showDrawnOnly?'Historically drawn in this end group':'Complete group library')+'</span></div>'+
+      '<section class="diy-pattern-screen"><h5>Historical combination screen</h5><div class="diy-pattern-screen-note">In All combinations view, combinations failing any enabled test are blocked from the browse list. Tests use earlier drawings in this End group only; the currently selected drawing is held out.</div><div class="diy-pattern-screen-controls">'+
+      [['sum','Sum range'],['consecutive','Adjacent consecutive pairs'],['ending','End-digit profile']].map(([filter,label])=>'<button type="button" class="button '+(screenSettings[filter]?'active':'')+'" data-diy-pattern-filter="'+filter+'" aria-pressed="'+(screenSettings[filter]?'true':'false')+'">'+label+' · '+(screenSettings[filter]?'ON':'OFF')+'</button>').join('')+
+      '</div><div class="diy-pattern-screen-note">Historical sample: '+screenModel.sampleSize.toLocaleString()+' drawings · sum 2.5th–97.5th percentile band '+(screenModel.sampleSize?screenModel.sumLow+'–'+screenModel.sumHigh:'not available')+' · allowed adjacent consecutive-pair counts '+(screenModel.consecutiveCounts.size?[...screenModel.consecutiveCounts].sort((a,b)=>a-b).join(', '):'none')+' · end-digit profile similarity: exact or within one number moved between ending digits.</div>'+
+      (screeningActive?'<div class="diy-pattern-screen-note">Current page scan: '+filteredPage.scanned.toLocaleString()+' combinations checked · '+combinations.length.toLocaleString()+' passed · blocked by sum '+filteredPageBlocked.sum.toLocaleString()+' · consecutive '+filteredPageBlocked.consecutive.toLocaleString()+' · end-digit profile '+filteredPageBlocked.ending.toLocaleString()+'. A combination can fail more than one test.</div>':'<div class="diy-pattern-screen-note">Historical screening is off. All combinations are shown without these exclusions.</div>')+
+      '</section>'+
+      '<section class="diy-aon-ending-distribution"><h5>Combinations by count of matching ending digits</h5><p class="panel-note">Choose a last digit to count how many main numbers with that ending occur in each '+game.config.count+'-number combination. The results are ordered by how many matching numbers are in the combination.</p><div class="diy-aon-ending-digit-picks">'+
+      Array.from({length:10},(_,digit)=>'<button type="button" class="button '+(digit===targetEndingDigit?'active':'')+'" data-diy-library-ending-digit="'+digit+'" aria-pressed="'+(digit===targetEndingDigit?'true':'false')+'">Ends in '+digit+'</button>').join('')+
+      '</div><p class="panel-note">Selected ending: <strong>'+targetEndingDigit+'</strong> · matching main numbers: <strong>'+ (endingDigitNumbers.map(number=>String(number).padStart(2,"0")).join(', ')||'none') +'</strong></p><div class="grid-scroll"><table><thead><tr><th>How many in each combo</th><th>Possible combinations</th><th>Distinct drawn</th><th>Draw occurrences</th></tr></thead><tbody>'+
+      endingDigitDistribution.map(item=>'<tr><td>'+item.count+'</td><td>'+item.possible.toLocaleString()+'</td><td>'+item.distinct.toLocaleString()+'</td><td>'+item.occurrences.toLocaleString()+'</td></tr>').join('')+
+      '</tbody></table></div></section>'+
+      '<section class="diy-aon-ending-assumption"><h5>Historical assumption · End '+selectedGroup+' / numbers ending in '+targetEndingDigit+'</h5><p class="panel-note">Uses '+endingDigitAssumption.sampleSize.toLocaleString()+' earlier '+esc(game.config.title)+' drawings in this end group. The currently selected drawing'+(endingDigitAssumption.targetDate?' ('+esc(endingDigitAssumption.targetDate)+' · '+esc(sessionLabel({originalSession:endingDigitAssumption.targetSession}))+')':'')+' is held out. Current and typical gaps are measured in drawings belonging to this end group.</p>'+
+      (endingDigitAssumption.sampleSize?'<p class="diy-aon-assumption-lead">Top historical assumption: <strong>'+endingDigitAssumption.top.count+' number'+(endingDigitAssumption.top.count===1?'':'s')+' ending in '+targetEndingDigit+'</strong> · '+endingDigitAssumption.top.times.toLocaleString()+' calls · '+endingDigitAssumption.top.share.toFixed(1)+'% of this end group</p>':'<p class="diy-aon-assumption-lead">There are no earlier drawings in this end-number group for this selected history position.</p>')+
+      '<div class="grid-scroll"><table><thead><tr><th>Rank</th><th>Matching numbers per combo</th><th>Times occurred</th><th>Share of group</th><th>Current gap</th><th>Typical gap</th><th>Last Seen</th><th>Score</th></tr></thead><tbody>'+
+      endingDigitAssumption.buckets.map((item,index)=>'<tr><td>'+(index+1)+'</td><td>'+item.count+'</td><td>'+item.times.toLocaleString()+'</td><td>'+item.share.toFixed(1)+'%</td><td>'+(item.currentGap==null?'—':item.currentGap.toLocaleString())+'</td><td>'+(item.typicalGap==null?'—':item.typicalGap.toFixed(1))+'</td><td>'+(item.lastSeen?esc(item.lastSeen)+' · '+esc(sessionLabel({originalSession:item.lastSession})):'Never')+'</td><td>'+item.score.toFixed(1)+'</td></tr>').join('')+
+      '</tbody></table></div><p class="panel-note">'+endingDigitAssumption.scoring+' A higher score is a historical ranking only; it does not predict or guarantee the next drawing.</p></section>'+
+      '<section class="diy-aon-number-frequency"><h5>Number frequency inside End '+selectedGroup+'</h5><p class="panel-note">Each count is how many combinations in this end-number group contain that number. Possible counts cover the full group; drawn counts use historical combinations.</p><div class="diy-aon-number-frequency-grid">'+
+      numberCoverage.map(item=>'<div class="diy-aon-number-frequency-item"><b>'+String(item.number).padStart(2,"0")+'</b><span>'+item.possible.toLocaleString()+' possible combos</span><small>'+item.distinct.toLocaleString()+' distinct drawn · '+item.occurrences.toLocaleString()+' draw occurrences</small></div>').join("")+
+      '</div></section>'+
+      '<div class="toolbar"><button type="button" class="button" data-diy-library-page="prev" '+(page<=0?'disabled':'')+'>Previous 100</button>'+
+      '<span class="muted">Page '+(page+1).toLocaleString()+(screeningActive?' · matching #'+(combinations.length?start+1:0).toLocaleString()+'–'+(start+combinations.length).toLocaleString()+' · scanned '+(filteredPage?filteredPage.nextRank.toLocaleString():0).toLocaleString():' of '+totalPages.toLocaleString()+' · '+
+      (viewCount?(start+1).toLocaleString()+'–'+Math.min(start+pageSize,viewCount).toLocaleString():"0")+' of '+viewCount.toLocaleString())+'</span>'+
+      '<button type="button" class="button" data-diy-library-page="next" '+(!hasNext?'disabled':'')+'>'+ (screeningActive?'Next 100 matches':'Next 100')+'</button></div>'+
+      '<div class="grid-scroll diy-library-scroll"><table><thead><tr><th># in group</th><th>Normalized combination</th><th>End digit</th><th>Times drawn</th><th data-diy-library-global-sort="last-seen" aria-sort="'+(sortDirection==="desc"?"descending":"ascending")+'">Last Seen</th><th></th></tr></thead><tbody>'+
+      (rows||(showDrawnOnly?'<tr><td colspan="6" class="empty">No drawn combinations in this end-number group.</td></tr>':'<tr><td colspan="6" class="empty">No combinations in this group.</td></tr>'))+
+      '</tbody></table></div></section>';
+  }
+  return '<section class="panel diy-combination-library"><h4>Combination Library</h4><p class="panel-note">Choose a supported game to view its combination-ending analysis.</p></section>';
 }
 
 function renderDIYSlidingDial() {
@@ -751,7 +1957,8 @@ function renderDIYSlidingDial() {
   const offset = Math.max(0, Math.min(range - 1, state.diyOffsets.get(key) || 0));
   const error = state.diyErrors.get(key) || "";
   const saved = state.diySavedCombos.get(key) || [];
-  const seedKey = seed ? key + ":" + seed.join(",") : "";
+  const historyContext = selectedSessionContext(game);
+  const seedKey = seed ? key + ":" + historyContext.session + ":" + state.selectedIndex + ":" + seed.join(",") : "";
   let columnStatuses = state.diyColumnStatuses.get(key);
   if (seed && columnStatuses?.seedKey !== seedKey) {
     columnStatuses = { seedKey, statuses: Array.from({ length: range }, (_, column) =>
@@ -801,16 +2008,18 @@ function renderDIYSlidingDial() {
         + esc(formatCombo(game, complement)) + '</strong><button type="button" class="button" data-action="diy-save-complement">Add complement</button></section>';
     }
 
-    const savedRows = saved.map((entry, index) =>
-      '<tr><td>' + (index + 1) + '</td><td>' + (entry.offset + 1) + '</td>'
-      + '<td class="number">' + esc(formatCombo(game, entry.numbers)) + '</td>'
-      + '<td>' + esc(diyHistoryText(game, entry.numbers)) + '</td>'
-      + '<td><button type="button" class="button" data-diy-remove="' + index + '">Remove</button></td></tr>'
-    ).join("");
+    const savedRows = saved.map((entry, index) => {
+      const history=dialColumnHistoryStatus(game,entry.numbers);
+      return '<tr><td>' + (index + 1) + '</td><td>' + (entry.offset + 1) + '</td>'
+        + '<td class="number">' + esc(formatCombo(game, entry.numbers)) + '</td>'
+        + '<td>' + esc(history.label) + '</td>'
+        + '<td data-sort-value="' + esc(history.date||"") + '">' + (history.date?esc(history.date):"—") + '</td>'
+        + '<td><button type="button" class="button" data-diy-remove="' + index + '">Remove</button></td></tr>';
+    }).join("");
     savedMarkup = '<section class="panel diy-my-combos"><div class="toolbar"><h4>My Combos</h4><span class="muted">'
       + saved.length + ' saved</span><button type="button" class="button" data-action="diy-clear-combos" '
       + (saved.length ? '' : 'disabled') + '>Clear list</button></div>'
-      + (saved.length ? '<div class="grid-scroll"><table><thead><tr><th>#</th><th>Dial column</th><th>Combo</th><th>History</th><th></th></tr></thead><tbody>'
+      + (saved.length ? '<div class="grid-scroll"><table><thead><tr><th>#</th><th>Dial column</th><th>Combo</th><th>History</th><th>Last Seen</th><th></th></tr></thead><tbody>'
         + savedRows + '</tbody></table></div>'
         : '<div class="empty">No combos saved yet. Move the dial and add the columns you want to keep.</div>')
       + '</section>';
@@ -829,27 +2038,28 @@ function renderDIYSlidingDial() {
       + '<button type="button" class="button" data-action="diy-next" ' + (offset >= range - 1 ? 'disabled' : '') + '>Next ›</button></div>'
       + dialMarkup + selectedMarkup + complementMarkup + '</section>' + savedMarkup
       : dialMarkup)
-    + '</section>';
+    + '</section>'
+    + renderDIYCombinationLibrary(game);
 
   if (seed) updateDIYDial(game);
 }
 
 function consecutiveSeedAssumption(game) {
-  const index = state.selectedIndex;
-  const target = game.draws[index] || null;
-  const seedDraw = index > 0 ? game.draws[index - 1] : null;
+  const target = game.draws[state.selectedIndex] || null;
+  const session = drawSessionKey(game, target);
+  const sessionDraws = game.draws.filter(draw => drawSessionKey(game, draw) === session);
+  const sessionIndex = sessionDraws.findIndex(draw => draw === target);
+  const seedDraw = sessionIndex > 0 ? sessionDraws[sessionIndex - 1] : null;
   if (!seedDraw?.numbers || seedDraw.numbers.length !== game.config.count || !target?.numbers) {
     return { target, seedDraw: null, straight: [], boxed: [], straightHit: false, boxedHit: false };
   }
   const seedKey = seedDraw.numbers.join(",");
   const patterns = new Map();
-  // Train only on transitions that occurred before the seed being tested.
-  for (let i = 0; i < index - 1; i++) {
-    const prior = game.draws[i];
-    const next = game.draws[i + 1];
+  for (let i = 0; i < sessionIndex - 1; i++) {
+    const prior = sessionDraws[i];
+    const next = sessionDraws[i + 1];
     if (!prior?.numbers || !next?.numbers || prior.numbers.join(",") !== seedKey) continue;
     const orderedKey = next.numbers.join(",");
-    const sortedKey = comboKey(next.numbers);
     const existing = patterns.get(orderedKey) || { numbers: next.numbers.slice(), count: 0, firstDate: next.date, lastDate: next.date, firstSession: next.originalSession, lastSession: next.originalSession };
     existing.count++;
     existing.lastDate = next.date;
@@ -868,10 +2078,9 @@ function consecutiveSeedAssumption(game) {
   const boxed = [...boxGroups.values()].sort((a,b) => b.count-a.count || a.numbers.join(",").localeCompare(b.numbers.join(","), undefined, {numeric:true}));
   const targetOrdered = target.numbers.join(",");
   const targetSorted = comboKey(target.numbers);
-  const straight = all;
   const straightHit = all.some(item => item.numbers.join(",") === targetOrdered);
   const boxedHit = !straightHit && boxed.some(item => comboKey(item.numbers) === targetSorted);
-  return { target, seedDraw, straight, boxed, straightHit, boxedHit, sampleCount: all.reduce((n,x)=>n+x.count,0) };
+  return { target, seedDraw, straight: all, boxed, straightHit, boxedHit, sampleCount: all.reduce((n,x)=>n+x.count,0), session };
 }
 
 function consecutiveAssumptionMarkup(game) {
@@ -884,14 +2093,15 @@ function consecutiveAssumptionMarkup(game) {
   const boxedRows = rows(result.boxed);
   const straightStatus = result.straightHit ? 'CAUGHT — exact ordered next combo' : 'NOT CAUGHT — exact ordered combo not in the pattern list';
   const boxedStatus = result.boxedHit ? 'CAUGHT — same digits in a different order' : 'NOT CAUGHT — no different-order box match';
-  return '<section class="panel"><h3>Consecutive-pattern assumption by seed</h3><p class="panel-note">The seed is the drawing immediately before the selected date/session. The model searches earlier consecutive transitions where that exact ordered main-number seed appeared, then records the next drawing. Only history before the seed is used; the selected outcome is held out for the catch check. Special balls are excluded.</p><div class="selected-actual"><small>Seed · '+esc(seed.date)+' · '+esc(sessionLabel(seed))+'</small><strong class="candidate-value">'+esc(formatCombo(game,seed.numbers))+'</strong><small>Outcome being checked · '+esc(target.date)+' · '+esc(sessionLabel(target))+'</small><strong class="candidate-value">'+esc(formatCombo(game,target.numbers))+'</strong><p>'+result.sampleCount+' prior next-draw observations from this exact seed.</p></div><h4>Straight next-combo patterns</h4><p class="panel-note">'+straightStatus+'</p><div class="grid-scroll"><table><thead><tr><th>Rank</th><th>Next combo</th><th>Times followed seed</th><th>Last observed</th></tr></thead><tbody>'+(straightRows||'<tr><td colspan="4" class="empty">No earlier consecutive repeats of this exact seed.</td></tr>')+'</tbody></table></div><h4>Box next-combo patterns</h4><p class="panel-note">'+boxedStatus+'</p><div class="grid-scroll"><table><thead><tr><th>Rank</th><th>Next combo</th><th>Times followed seed</th><th>Last observed</th></tr></thead><tbody>'+(boxedRows||'<tr><td colspan="4" class="empty">No earlier next-combo patterns for this seed.</td></tr>')+'</tbody></table></div></section>';
+  return '<section class="panel"><h3>Consecutive-pattern assumption by seed</h3><p class="panel-note">The seed is the previous drawing in the selected session. The model searches earlier consecutive transitions within that same session where the exact ordered main-number seed appeared, then records the next drawing in that session. Only history before the seed is used; the selected outcome is held out for the catch check. Special balls are excluded.</p><div class="selected-actual"><small>Seed · '+esc(seed.date)+' · '+esc(sessionLabel(seed))+'</small><strong class="candidate-value">'+esc(formatCombo(game,seed.numbers))+'</strong><small>Outcome being checked · '+esc(target.date)+' · '+esc(sessionLabel(target))+'</small><strong class="candidate-value">'+esc(formatCombo(game,target.numbers))+'</strong><p>'+result.sampleCount+' prior next-draw observations from this exact seed.</p></div><h4>Straight next-combo patterns</h4><p class="panel-note">'+straightStatus+'</p><div class="grid-scroll"><table><thead><tr><th>Rank</th><th>Next combo</th><th>Times followed seed</th><th>Last Seen</th></tr></thead><tbody>'+(straightRows||'<tr><td colspan="4" class="empty">No earlier consecutive repeats of this exact seed.</td></tr>')+'</tbody></table></div><h4>Box next-combo patterns</h4><p class="panel-note">'+boxedStatus+'</p><div class="grid-scroll"><table><thead><tr><th>Rank</th><th>Next combo</th><th>Times followed seed</th><th>Last Seen</th></tr></thead><tbody>'+(boxedRows||'<tr><td colspan="4" class="empty">No earlier next-combo patterns for this seed.</td></tr>')+'</tbody></table></div></section>';
 }
 
 function endingDigitQueueAssumptionMarkup(game) {
   if (["pick3", "daily4"].includes(game.config.key)) return "";
   const queues = Array.from({ length: 10 }, (_, digit) => ({ digit, numbers: new Map() }));
+  const { session: selectedSession, priorDraws: sessionDraws } = selectedSessionContext(game);
   const stream = [];
-  game.draws.forEach((draw, drawIndex) => {
+  sessionDraws.forEach((draw, drawIndex) => {
     (draw.numbers || []).forEach((number, position) => {
       if (number == null) return;
       const digit = number % 10;
@@ -914,79 +2124,121 @@ function endingDigitQueueAssumptionMarkup(game) {
     const items = [...queue.numbers.values()].sort((a,b) => b.lastIndex-a.lastIndex || b.calls-a.calls || a.number-b.number);
     const numberQueue = items.map(item => '<span class="ending-queue-number" title="'+esc(item.calls+' calls · last '+item.lastDate+' · '+item.lastSession)+'"><b>'+String(item.number).padStart(2,"0")+'</b><small>'+item.calls+'×</small></span>').join(' ');
     const next = latestDigit == null ? 0 : transitions[latestDigit][queue.digit];
-    return '<tr><td class="number"><strong>'+queue.digit+'</strong></td><td>'+next+'</td><td>'+items.length+'</td><td><div class="ending-number-queue">'+(numberQueue || '<span class="muted">No numbers recorded</span>')+'</div></td></tr>';
+    const lastSeen = items[0]?.lastDate || "";
+    return '<tr><td class="number"><strong>'+queue.digit+'</strong></td><td>'+next+'</td><td>'+items.length+'</td><td data-sort-value="'+esc(lastSeen)+'">'+(lastSeen?esc(lastSeen):"—")+'</td><td><div class="ending-number-queue">'+(numberQueue || '<span class="muted">No numbers recorded</span>')+'</div></td></tr>';
   }).join("");
   const prediction = likely.length ? likely.map(item => item.digit+' ('+item.count+')').join(' · ') : 'No repeated ending transition available';
-  return '<section class="panel"><h3>Sequential ending-digit assumptions</h3><p class="panel-note">Main numbers are read in chronological draw order, position by position. Each actual number is placed into its ending-digit queue (0–9). Queues are shown with the most recently drawn number first; × is its historical call count. The transition count measures how often the latest observed ending digit was followed by each ending digit. Special balls are excluded.</p><p class="summary-line">Last ending digit in sequence: <strong>'+(latestDigit == null ? '—' : latestDigit)+'</strong> · Most observed next endings: <strong>'+esc(prediction)+'</strong></p><div class="grid-scroll"><table><thead><tr><th>Ending</th><th>Next-ending transitions</th><th>Unique numbers queued</th><th>Actual-number queue · newest first</th></tr></thead><tbody>'+rows+'</tbody></table></div></section>';
+  return '<section class="panel"><h3>Sequential ending-digit assumptions</h3><p class="panel-note">Main numbers are read in chronological order within the selected session only, position by position. Each actual number is placed into its ending-digit queue (0–9). Queues are shown with the most recently drawn number first; × is its historical call count. The transition count measures how often the latest observed ending digit in this session was followed by each ending digit in this same session. Special balls are excluded.</p><p class="summary-line">Last ending digit in sequence: <strong>'+(latestDigit == null ? '—' : latestDigit)+'</strong> · Most observed next endings: <strong>'+esc(prediction)+'</strong></p><div class="grid-scroll"><table><thead><tr><th>Ending</th><th>Next-ending transitions</th><th>Unique numbers queued</th><th>Last Seen</th><th>Actual-number queue · newest first</th></tr></thead><tbody>'+rows+'</tbody></table></div></section>';
 }
 
 function byOrderReceivedAssumptionMarkup(game) {
   const index = state.selectedIndex;
-  const seed = game.draws[index - 1] || null;
   const target = game.draws[index] || null;
+  const session = drawSessionKey(game, target);
+  const sessionDraws = game.draws.filter(draw => drawSessionKey(game, draw) === session);
+  const sessionIndex = sessionDraws.findIndex(draw => draw === target);
+  const seed = sessionIndex > 0 ? sessionDraws[sessionIndex - 1] : null;
   if (!seed || !target || !seed.numbers || !target.numbers) {
-    return '<section class="panel"><h3>Assumptions by order received</h3><p class="panel-note">Select a date/session after the first drawing. The preceding draw supplies the position-by-position seed; the selected draw is checked as the outcome.</p></section>';
+    return '<section class="panel"><h3>Assumptions by order received</h3><p class="panel-note">Select a later drawing. Its previous drawing in the same session supplies the position-by-position seed; the selected drawing is checked as the outcome.</p></section>';
   }
   const rows = Array.from({ length: game.config.count }, (_, position) => {
     const seedNumber = seed.numbers[position];
     const actual = target.numbers[position];
+    const actualLastSeenDraw = sessionDraws.slice(0,sessionIndex).filter(draw=>draw.numbers?.[position]===actual).at(-1)||null;
+    const actualLastSeen = actualLastSeenDraw?.date||"";
     const counts = new Map();
-    // Earlier historical transitions only: match the seed number in the same position,
-    // then count the number received next in that same position.
-    for (let i = 0; i < index - 1; i++) {
-      const prior = game.draws[i];
-      const next = game.draws[i + 1];
+    for (let i = 0; i < sessionIndex - 1; i++) {
+      const prior = sessionDraws[i];
+      const next = sessionDraws[i + 1];
       if (prior?.numbers?.[position] !== seedNumber || next?.numbers?.[position] == null) continue;
       const number = next.numbers[position];
-      const item = counts.get(number) || { number, count: 0, lastDate: next.date, lastSession: next.originalSession || 'draw', lastIndex: i + 1 };
+      const item = counts.get(number) || { number, count: 0, lastDate: next.date, lastSession: next.originalSession || "draw", lastIndex: i + 1 };
       item.count++;
-      if (i + 1 >= item.lastIndex) { item.lastIndex = i + 1; item.lastDate = next.date; item.lastSession = next.originalSession || 'draw'; }
+      if (i + 1 >= item.lastIndex) { item.lastIndex = i + 1; item.lastDate = next.date; item.lastSession = next.originalSession || "draw"; }
       counts.set(number, item);
     }
     const ranked = [...counts.values()].sort((a,b) => b.count-a.count || b.lastIndex-a.lastIndex || a.number-b.number);
     const caught = counts.has(actual);
-    const queue = ranked.map((item, rank) => '<span class="received-assumption-number '+(item.number === actual ? 'is-actual' : '')+'" title="'+esc(item.count+' times · last '+item.lastDate+' · '+item.lastSession)+'"><b>'+pad2(item.number)+'</b><small>#'+(rank+1)+' · '+item.count+'×</small></span>').join('');
-    return '<tr><td><strong>P'+(position+1)+'</strong></td><td class="number">'+pad2(seedNumber)+'</td><td class="number">'+pad2(actual)+'</td><td><span class="assumption-catch '+(caught ? 'caught' : 'missed')+'">'+(caught ? 'IN QUEUE' : 'NOT IN QUEUE')+'</span></td><td>'+(ranked.length ? ranked.length : 0)+'</td><td><div class="received-assumption-queue">'+(queue || '<span class="muted">No prior matching seed transitions</span>')+'</div></td></tr>';
-  }).join('');
-  let specialMarkup = '';
+    const queue = ranked.map((item, rank) => '<span class="received-assumption-number '+(item.number === actual ? "is-actual" : "")+'" title="'+esc(item.count+" times · last "+item.lastDate+" · "+item.lastSession)+'"><b>'+pad2(item.number)+'</b><small>#'+(rank+1)+' · '+item.count+'× · '+esc(item.lastDate||"—")+'</small></span>').join("");
+    return '<tr><td><strong>P'+(position+1)+'</strong></td><td class="number">'+pad2(seedNumber)+'</td><td class="number">'+pad2(actual)+'</td><td><span class="assumption-catch '+(caught ? "caught" : "missed")+'">'+(caught ? "IN QUEUE" : "NOT IN QUEUE")+'</span></td><td>'+(ranked.length ? ranked.length : 0)+'</td><td data-sort-value="'+esc(actualLastSeen)+'">'+(actualLastSeen?esc(actualLastSeen):"—")+'</td><td><div class="received-assumption-queue">'+(queue || '<span class="muted">No prior matching seed transitions in this session</span>')+'</div></td></tr>';
+  }).join("");
+  let specialMarkup = "";
   if (game.config.special && seed.special != null && target.special != null) {
     const specialCounts = new Map();
-    for (let i = 0; i < index - 1; i++) {
-      const prior = game.draws[i];
-      const next = game.draws[i + 1];
+    for (let i = 0; i < sessionIndex - 1; i++) {
+      const prior = sessionDraws[i];
+      const next = sessionDraws[i + 1];
       if (prior?.special !== seed.special || next?.special == null) continue;
       const number = next.special;
-      const item = specialCounts.get(number) || { number, count: 0, lastDate: next.date, lastSession: next.originalSession || 'draw', lastIndex: i + 1 };
+      const item = specialCounts.get(number) || { number, count: 0, lastDate: next.date, lastSession: next.originalSession || "draw", lastIndex: i + 1 };
       item.count++;
-      if (i + 1 >= item.lastIndex) { item.lastIndex = i + 1; item.lastDate = next.date; item.lastSession = next.originalSession || 'draw'; }
+      if (i + 1 >= item.lastIndex) { item.lastIndex = i + 1; item.lastDate = next.date; item.lastSession = next.originalSession || "draw"; }
       specialCounts.set(number, item);
     }
     const ranked = [...specialCounts.values()].sort((a,b) => b.count-a.count || b.lastIndex-a.lastIndex || a.number-b.number);
     const caught = specialCounts.has(target.special);
-    const queue = ranked.map((item, rank) => '<span class="received-assumption-number '+(item.number === target.special ? 'is-actual' : '')+'" title="'+esc(item.count+' times · last '+item.lastDate+' · '+item.lastSession)+'"><b>'+pad2(item.number)+'</b><small>#'+(rank+1)+' · '+item.count+'×</small></span>').join('');
+    const queue = ranked.map((item, rank) => '<span class="received-assumption-number '+(item.number === target.special ? "is-actual" : "")+'" title="'+esc(item.count+" times · last "+item.lastDate+" · "+item.lastSession)+'"><b>'+pad2(item.number)+'</b><small>#'+(rank+1)+' · '+item.count+'×</small></span>').join("");
     const min = game.config.special.min ?? 1;
     const max = game.config.special.max;
     const stats = [];
     for (let number = min; number <= max; number++) {
-      const seen = game.draws.slice(0, index).map((draw, i) => draw.special === number ? i + 1 : null).filter(value => value != null);
+      const seen = sessionDraws.slice(0, sessionIndex).map((draw, i) => draw.special === number ? i + 1 : null).filter(value => value != null);
       const gaps = seen.slice(1).map((value, i) => value - seen[i]);
       const gapCounts = new Map();
       gaps.forEach(gap => gapCounts.set(gap, (gapCounts.get(gap) || 0) + 1));
-      const typical = [...gapCounts].sort((a,b) => b[1]-a[1] || a[0]-b[0])[0]?.[0] ?? '—';
-      const currentGap = index - (seen.at(-1) || 0);
-      stats.push({ number, calls: seen.length, lastIndex: seen.at(-1) || 0, currentGap, typical });
+      const typical = [...gapCounts].sort((a,b) => b[1]-a[1] || a[0]-b[0])[0]?.[0] ?? "—";
+      const currentGap = sessionIndex - (seen.at(-1) || 0);
+      stats.push({ number, calls: seen.length, lastIndex: seen.at(-1) || 0, lastDate: seen.length ? sessionDraws[seen.at(-1)-1].date : "Never", currentGap, typical });
     }
     stats.sort((a,b) => b.calls-a.calls || b.lastIndex-a.lastIndex || a.number-b.number);
-    const queueStats = stats.map((item, rank) => '<tr><td>'+(rank+1)+'</td><td class="number">'+pad2(item.number)+'</td><td>'+item.calls+'</td><td>'+(item.lastIndex ? esc(game.draws[item.lastIndex-1].date) : 'Never')+'</td><td>'+item.currentGap+'</td><td>'+item.typical+'</td></tr>').join('');
-    specialMarkup = '<section class="panel"><h3>'+esc(game.config.special.label)+' assumption by order received</h3><p class="panel-note">The previous drawing’s special value is the seed. Earlier transitions with that same special value are searched, and the following draw’s special value is ranked into this candidate queue. The selected outcome is held out.</p><p class="summary-line">Seed: <strong>'+pad2(seed.special)+'</strong> · Actual: <strong>'+pad2(target.special)+'</strong> · <span class="assumption-catch '+(caught ? 'caught' : 'missed')+'">'+(caught ? 'IN QUEUE' : 'NOT IN QUEUE')+'</span> · '+ranked.length+' candidates</p><div class="received-assumption-queue">'+(queue || '<span class="muted">No prior matching special-value transitions</span>')+'</div><h4>Special-value history queue</h4><p class="panel-note">All possible special values ranked by historical calls; current and typical gaps use draws through the seed, excluding the outcome being checked.</p><div class="grid-scroll"><table><thead><tr><th>Rank</th><th>'+esc(game.config.special.label)+'</th><th>Calls</th><th>Last called</th><th>Current gap</th><th>Typical gap</th></tr></thead><tbody>'+queueStats+'</tbody></table></div></section>';
+    const queueStats = stats.map((item, rank) => '<tr><td>'+(rank+1)+'</td><td class="number">'+pad2(item.number)+'</td><td>'+item.calls+'</td><td>'+esc(item.lastDate)+'</td><td>'+item.currentGap+'</td><td>'+item.typical+'</td></tr>').join("");
+    specialMarkup = '<section class="panel"><h3>'+esc(game.config.special.label)+' assumption by order received</h3><p class="panel-note">The previous drawing in the '+esc(sessionLabel(seed))+' session supplies the special-value seed. Historical transitions are searched within that same session only; the selected outcome is held out.</p><p class="summary-line">Seed: <strong>'+pad2(seed.special)+'</strong> · Actual: <strong>'+pad2(target.special)+'</strong> · <span class="assumption-catch '+(caught ? "caught" : "missed")+'">'+(caught ? "IN QUEUE" : "NOT IN QUEUE")+'</span> · '+ranked.length+' candidates</p><div class="received-assumption-queue">'+(queue || '<span class="muted">No prior matching special-value transitions in this session</span>')+'</div><h4>Special-value history queue</h4><p class="panel-note">Calls and gaps are calculated only within the selected drawing session.</p><div class="grid-scroll"><table><thead><tr><th>Rank</th><th>'+esc(game.config.special.label)+'</th><th>Calls</th><th>Last Seen</th><th>Current gap</th><th>Typical gap</th></tr></thead><tbody>'+queueStats+'</tbody></table></div></section>';
   }
-  return '<section class="panel"><h3>Assumptions by order received</h3><p class="panel-note">For each main-number position, the previous drawing supplies its seed number. Earlier draws are searched for that same number in the same position; the next draw’s number in that position is added to its candidate queue. Candidates are ranked by frequency, with newest observation as the tie-breaker. The selected draw is held out and checked against the queue; it is not used to train its own assumption.</p><div class="selected-actual"><small>Seed draw · '+esc(seed.date)+' · '+esc(sessionLabel(seed))+'</small><strong class="candidate-value">'+esc(formatCombo(game,seed.numbers))+'</strong><small>Outcome being checked · '+esc(target.date)+' · '+esc(sessionLabel(target))+'</small><strong class="candidate-value">'+esc(formatCombo(game,target.numbers))+'</strong></div><div class="grid-scroll"><table><thead><tr><th>Position</th><th>Seed number</th><th>Actual received</th><th>Catch</th><th>Queue size</th><th>Next-number queue · highest frequency first</th></tr></thead><tbody>'+rows+'</tbody></table></div></section>'+specialMarkup;
+  return '<section class="panel"><h3>Assumptions by order received</h3><p class="panel-note">The seed is the previous drawing in the selected session ('+esc(sessionLabel(seed))+'). Earlier transitions in that same session are searched for the seed number in each position, and the following drawing in that same session supplies the candidate. Other sessions are not mixed into these gap/transition counts. The selected outcome is held out.</p><div class="selected-actual"><small>Seed draw · '+esc(seed.date)+' · '+esc(sessionLabel(seed))+'</small><strong class="candidate-value">'+esc(formatCombo(game,seed.numbers))+'</strong><small>Outcome being checked · '+esc(target.date)+' · '+esc(sessionLabel(target))+'</small><strong class="candidate-value">'+esc(formatCombo(game,target.numbers))+'</strong></div><div class="grid-scroll"><table><thead><tr><th>Position</th><th>Seed number</th><th>Actual received</th><th>Catch</th><th>Queue size</th><th>Last Seen</th><th>Next-number queue · same session only</th></tr></thead><tbody>'+rows+'</tbody></table></div></section>'+specialMarkup;
+}
+
+function buildSelectedSessionNumberAssumptions(game) {
+  const { target, session, priorDraws } = selectedSessionContext(game);
+  const seenByNumber = new Map();
+  let sessionSequence = 0;
+  for (const draw of priorDraws) {
+    sessionSequence++;
+    // Repeated digits inside a single drawing count once for interval gaps.
+    for (const number of new Set(draw.numbers || [])) {
+      if (!seenByNumber.has(number)) seenByNumber.set(number, []);
+      seenByNumber.get(number).push({ sequence: sessionSequence, date: draw.date });
+    }
+  }
+  const stats = [];
+  for (let number = game.config.min; number <= game.config.max; number++) {
+    const seen = seenByNumber.get(number) || [];
+    const gaps = seen.slice(1).map((item, index) => item.sequence - seen[index].sequence);
+    const frequencies = new Map();
+    for (const gap of gaps) frequencies.set(gap, (frequencies.get(gap) || 0) + 1);
+    const modalGap = [...frequencies].sort((a,b) => b[1]-a[1] || a[0]-b[0])[0] || null;
+    const lastSeen = seen.at(-1) || null;
+    const currentGap = lastSeen ? priorDraws.length - lastSeen.sequence : priorDraws.length;
+    stats.push({
+      number,
+      session,
+      currentGap,
+      typicalGap: modalGap?.[0] ?? null,
+      typicalCount: modalGap?.[1] ?? 0,
+      exactCount: frequencies.get(currentGap) || 0,
+      intervals: gaps.length,
+      calls: seen.length,
+      lastDate: lastSeen?.date || "Never",
+    });
+  }
+  return { target, session, priorDraws, stats };
 }
 
 function renderAssumptions() {
   const game = currentGame();
   const mode = state.assumptionMode;
-  const rows = game.derived.assumptions.map(item => {
+  const context = buildSelectedSessionNumberAssumptions(game);
+  const { target, session, priorDraws } = context;
+  const items = context.stats.map(item => {
     const score = mode === "frequency"
       ? (item.intervals ? item.exactCount / item.intervals : 0)
       : (item.typicalGap == null ? Infinity : Math.abs(item.currentGap - item.typicalGap));
@@ -994,16 +2246,104 @@ function renderAssumptions() {
   }).sort((a, b) => mode === "frequency"
     ? b.score - a.score || b.exactCount - a.exactCount || a.number - b.number
     : a.score - b.score || b.typicalCount - a.typicalCount || a.number - b.number);
-  const body = rows.map((row, index) => `<tr>
-    <td>${index + 1}</td><td class="number">${pad2(row.number)}</td><td>${row.number % 10}</td><td>${row.currentGap}</td><td>${row.typicalGap ?? "—"}</td><td>${row.typicalCount}</td><td>${row.exactCount}</td><td>${row.intervals}</td><td>${esc(row.lastDate)}</td><td>${row.calls}</td>
-  </tr>`).join("");
-  featureContent.innerHTML = drawControls(game) + byOrderReceivedAssumptionMarkup(game) + consecutiveAssumptionMarkup(game) + endingDigitQueueAssumptionMarkup(game) + `
-    <section class="panel">
-      <h3>Number interval overview</h3>
-      <p class="panel-note">Each number is measured on its own history. The table summarizes past gaps and current gaps; it does not estimate winning odds.</p>
-      <div class="toolbar"><label for="assumptionMode">Order by</label><select id="assumptionMode"><option value="frequency" ${mode === "frequency" ? "selected" : ""}>Most common current gap</option><option value="typical" ${mode === "typical" ? "selected" : ""}>Closest to typical gap</option></select><span class="muted">${game.draws.length.toLocaleString()} chronological draws</span></div>
-      <div class="grid-scroll"><table><thead><tr><th>Rank</th><th>Number</th><th>Ending</th><th>Current gap</th><th>Typical gap</th><th>Typical count</th><th>Current-gap matches</th><th>Intervals</th><th>Last called</th><th>Calls</th></tr></thead><tbody>${body}</tbody></table></div>
-    </section>`;
+
+  const dataRows = items.map((row, index) =>
+    '<tr><td>' + (index + 1) + '</td><td>' +
+    esc(sessionLabel({ originalSession: row.session })) + '</td><td class="number">' +
+    pad2(row.number) + '</td><td>' + (row.number % 10) + '</td><td>' + row.currentGap +
+    '</td><td>' + (row.typicalGap ?? "—") + '</td><td>' + row.typicalCount +
+    '</td><td>' + row.exactCount + '</td><td>' + row.intervals +
+    '</td><td>' + esc(row.lastDate) + '</td><td>' + row.calls + '</td></tr>'
+  ).join("");
+
+  const sessionName = sessionLabel({ originalSession: session });
+  const targetText = target
+    ? 'Selected result held out: ' + esc(target.date) + ' · ' + esc(sessionName) + ' · ' + esc(formatCombo(game, target.numbers)) + '.'
+    : 'No selected drawing is available.';
+  const seedLibraryTitle = [ "pick3", "daily4" ].includes(game.config.key)
+    ? 'SlideMate seed groups · ' + esc(sessionName) + ' session only'
+    : 'Session-specific seed groups';
+
+  featureContent.innerHTML = drawControls(game) +
+    byOrderReceivedAssumptionMarkup(game) + consecutiveAssumptionMarkup(game) + endingDigitQueueAssumptionMarkup(game) +
+    '<section class="panel" id="assumptionSeedLibrary">' +
+      '<h3>' + seedLibraryTitle + '</h3>' +
+      '<p class="panel-note">Groups are rebuilt from prior draws in the selected session only. Changing the selected drawing or session changes the seeds and mate groups. The selected result is not used to build this list.</p>' +
+      '<div id="assumptionSeedGroups" class="empty">Building session-specific seed groups…</div></section>' +
+    '<section class="panel"><h3>Number interval overview · ' + esc(sessionName) + '</h3>' +
+      '<p class="panel-note">Only ' + esc(sessionName) + ' drawings before the selected result are counted (' + priorDraws.length.toLocaleString() +
+      ' prior draws). Other sessions are excluded. ' + targetText +
+      ' Repeated digits within one drawing count once for number-gap intervals.</p>' +
+      '<div class="toolbar"><label for="assumptionMode">Order by</label><select id="assumptionMode">' +
+      '<option value="frequency" ' + (mode === "frequency" ? "selected" : "") + '>Most common current gap</option>' +
+      '<option value="typical" ' + (mode === "typical" ? "selected" : "") + '>Closest to typical gap</option></select>' +
+      '<span class="muted">' + priorDraws.length.toLocaleString() + ' prior ' + esc(sessionName) + ' drawings · session only</span></div>' +
+      '<div class="grid-scroll"><table><thead><tr><th>Rank</th><th>Session</th><th>Number</th><th>Ending</th><th>Current gap</th><th>Typical gap</th><th>Typical count</th><th>Current-gap matches</th><th>Intervals</th><th>Last Seen</th><th>Calls</th></tr></thead><tbody>' +
+      (dataRows || '<tr><td colspan="11" class="empty">No prior drawings in this session for the selected result.</td></tr>') +
+      '</tbody></table></div></section>';
+  renderSessionSlideMateGroups(game);
+}
+
+function renderSessionSlideMateGroups(game) {
+  const host = document.getElementById("assumptionSeedGroups");
+  if (!host) return;
+  if (![ "pick3", "daily4" ].includes(game.config.key)) {
+    host.textContent = "Session-specific SlideMate seed groups are available for Pick 3 and Daily 4.";
+    return;
+  }
+  const { session, priorDraws } = selectedSessionContext(game);
+  const observedSeeds = new Map();
+  for (const draw of priorDraws) {
+    if (!draw.numbers || draw.numbers.length !== game.config.count) continue;
+    const seed = draw.numbers.map(String).join("");
+    const item = observedSeeds.get(seed) || { seed, calls: 0, lastDate: "" };
+    item.calls++;
+    if (draw.date >= item.lastDate) item.lastDate = draw.date;
+    observedSeeds.set(seed, item);
+  }
+
+  const groups = new Map();
+  for (const item of observedSeeds.values()) {
+    const numbers = [...item.seed].map(Number);
+    const mates = [item.seed, ...mateColumnOrderedCombos(game, numbers).map(values => values.map(String).join(""))];
+    const uniqueMates = [...new Set(mates)].sort((a,b) => a.localeCompare(b, undefined, {numeric:true}));
+    const signature = uniqueMates.join(";");
+    const group = groups.get(signature) || { mates: uniqueMates, seeds: [], calls: 0, lastDate: "" };
+    group.seeds.push(item);
+    group.calls += item.calls;
+    if (item.lastDate > group.lastDate) group.lastDate = item.lastDate;
+    groups.set(signature, group);
+  }
+  const rankedGroups = [...groups.values()].sort((a,b) =>
+    b.calls-a.calls || b.lastDate.localeCompare(a.lastDate) ||
+    a.seeds[0].seed.localeCompare(b.seeds[0].seed, undefined, {numeric:true})
+  );
+  const cards = rankedGroups.map((group,index) => {
+    group.seeds.sort((a,b) => b.calls-a.calls || b.lastDate.localeCompare(a.lastDate) ||
+      a.seed.localeCompare(b.seed, undefined, {numeric:true}));
+    const seeds = group.seeds.map(item =>
+      '<span class="number" title="' + esc(item.calls + ' calls · last ' + item.lastDate) + '">' +
+      esc(item.seed) + '<small> · ' + item.calls + '×</small></span>'
+    ).join(' · ');
+    return '<details class="dataset"><summary>Group ' + (index+1) + ' · ' +
+      group.seeds.length + ' observed seeds · ' + group.calls + ' calls · last ' + esc(group.lastDate) + '</summary>' +
+      '<p><strong>Seeds in this session:</strong> ' + seeds + '</p>' +
+      '<p><strong>Shared ordered SlideMates:</strong> <span class="number">' + group.mates.map(esc).join(' · ') + '</span></p></details>';
+  }).join("");
+  host.innerHTML =
+    '<p class="summary-line">' + priorDraws.length.toLocaleString() + ' prior ' + esc(sessionLabel({originalSession:session})) +
+    ' draws · ' + observedSeeds.size.toLocaleString() + ' observed seeds · ' + rankedGroups.length.toLocaleString() + ' session-specific groups.</p>' +
+    '<input id="assumptionSeedSearch" type="search" placeholder="Find a seed or group" aria-label="Find a seed or group">' +
+    '<div id="assumptionSeedGroupList">' + (cards || '<div class="empty">No prior seeds in this session yet.</div>') + '</div>';
+  const search = document.getElementById("assumptionSeedSearch");
+  const list = document.getElementById("assumptionSeedGroupList");
+  search?.addEventListener("input", () => {
+    const query = search.value.trim().toLowerCase();
+    list.querySelectorAll("details").forEach(card => {
+      card.hidden = Boolean(query) && !card.textContent.toLowerCase().includes(query);
+      if (query && !card.hidden) card.open = true;
+    });
+  });
 }
 
 function doNotReplayDetails(game, limit = 24) {
@@ -1027,7 +2367,8 @@ function doNotReplayDetails(game, limit = 24) {
     entries.set(key, existing);
   };
 
-  for (const draw of game.draws) {
+  const { priorDraws } = selectedSessionContext(game);
+  for (const draw of priorDraws) {
     if (!draw.numbers || draw.numbers.length !== config.count) continue;
     if (!allowsRepeatedMainNumbers(config) && new Set(draw.numbers).size !== draw.numbers.length) continue;
     const actualSet = new Set(draw.numbers);
@@ -1049,6 +2390,81 @@ function doNotReplayDetails(game, limit = 24) {
     .slice(0, limit);
 }
 
+
+function playableComboIdentity(game, numbers) {
+  return allowsRepeatedMainNumbers(game.config) ? numbers.join(",") : comboKey(numbers);
+}
+
+function buildPlayableHistoryFit(game) {
+  const context = selectedSessionContext(game);
+  const positional = allowsRepeatedMainNumbers(game.config);
+  const count = positional ? game.config.count : 1;
+  const seenMaps = Array.from({ length: count }, () => new Map());
+  let sequence = 0;
+
+  for (const draw of context.priorDraws) {
+    sequence++;
+    if (positional) {
+      for (let position = 0; position < game.config.count; position++) {
+        const value = draw.numbers?.[position];
+        if (value == null) continue;
+        if (!seenMaps[position].has(value)) seenMaps[position].set(value, []);
+        seenMaps[position].get(value).push({ sequence, date: draw.date });
+      }
+    } else {
+      for (const value of new Set(draw.numbers || [])) {
+        if (!seenMaps[0].has(value)) seenMaps[0].set(value, []);
+        seenMaps[0].get(value).push({ sequence, date: draw.date });
+      }
+    }
+  }
+
+  const valueScores = seenMaps.map(seenByValue => {
+    const records = [];
+    let maxCalls = 1;
+    for (let value = game.config.min; value <= game.config.max; value++) {
+      const seen = seenByValue.get(value) || [];
+      maxCalls = Math.max(maxCalls, seen.length);
+      const gaps = seen.slice(1).map((item, index) => item.sequence - seen[index].sequence).sort((a,b)=>a-b);
+      const middle = Math.floor(gaps.length / 2);
+      const typicalGap = gaps.length
+        ? (gaps.length % 2 ? gaps[middle] : (gaps[middle-1] + gaps[middle]) / 2)
+        : null;
+      const last = seen.at(-1) || null;
+      const currentGap = last ? context.priorDraws.length - last.sequence : context.priorDraws.length;
+      records.push({ value, calls: seen.length, typicalGap, currentGap, lastDate: last?.date || "Never" });
+    }
+    return new Map(records.map(item => {
+      const frequencyFit = item.calls / maxCalls;
+      const gapFit = item.typicalGap == null
+        ? (item.calls ? 0.25 : 0)
+        : 1 / (1 + Math.abs(item.currentGap - item.typicalGap) / Math.max(1, item.typicalGap));
+      const recencyScale = Math.max(1, item.typicalGap ?? context.priorDraws.length ?? 1);
+      const recencyFit = item.calls ? 1 / (1 + item.currentGap / recencyScale) : 0;
+      const score = item.calls
+        ? frequencyFit * 0.45 + gapFit * 0.35 + recencyFit * 0.20
+        : 0;
+      return [item.value, { ...item, score }];
+    }));
+  });
+
+  return {
+    target: context.target,
+    session: context.session,
+    priorDraws: context.priorDraws,
+    positional,
+    valueScores
+  };
+}
+
+function scorePlayableCombo(game, numbers, fit) {
+  const scores = numbers.map((value, position) => {
+    const map = fit.valueScores[fit.positional ? position : 0];
+    return map.get(value)?.score || 0;
+  });
+  return scores.reduce((sum, score) => sum + score, 0) / Math.max(1, scores.length);
+}
+
 function makePlayableCandidates(game, excludedCombos, limit = 12) {
   const config = game.config;
   const minimum = config.min;
@@ -1056,86 +2472,78 @@ function makePlayableCandidates(game, excludedCombos, limit = 12) {
   const count = config.count;
   if (count > rangeSize) return [];
 
-  let seed = (state.playableAssumptionSeed + 1 + state.selectedIndex * 131) >>> 0;
-  for (const character of config.key) seed = (Math.imul(seed, 31) + character.charCodeAt(0)) >>> 0;
-  const random = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
+  const fit = buildPlayableHistoryFit(game);
+  const found = new Map();
+  const add = values => {
+    const numbers = fit.positional ? values.slice() : values.slice().sort((a,b)=>a-b);
+    const key = playableComboIdentity(game, numbers);
+    if (found.has(key) || !isNewPlayableCandidate(game, numbers, excludedCombos)) return;
+    numbers.playableScore = scorePlayableCombo(game, numbers, fit);
+    found.set(key, numbers);
   };
 
-  const results = [];
-  const found = new Set();
-  const consider = values => {
-    const numbers = [...values].sort((a, b) => a - b);
-    const key = comboKey(numbers);
-    if (found.has(key) || !isNewAssumption(game, numbers, excludedCombos)) return;
-    found.add(key);
-    results.push(numbers);
-  };
-
-  if (allowsRepeatedMainNumbers(config)) {
-    // Pick 3 and Daily 4 permit repeated digits in the generated seed.
-    const attempts = Math.max(50000, limit * 10000);
-    for (let attempt = 0; attempt < attempts && results.length < limit; attempt++) {
-      const candidate = Array.from({ length: count }, () =>
-        minimum + Math.floor(random() * rangeSize)
-      );
-      consider(candidate);
-    }
-
-    // Fallback enumerates combinations with replacement.
-    if (results.length < limit) {
-      const indexes = Array(count).fill(0);
-      let checked = 0;
-      const scanLimit = 2000000;
-      while (checked < scanLimit && results.length < limit) {
-        consider(indexes.map(index => minimum + index));
-        checked++;
-        let position = count - 1;
-        while (position >= 0 && indexes[position] === rangeSize - 1) position--;
-        if (position < 0) break;
-        indexes[position]++;
-        for (let next = position + 1; next < count; next++) {
-          indexes[next] = indexes[position];
-        }
+  if (fit.positional) {
+    // Full ordered search for Pick 3/Daily 4 preserves each digit position.
+    const total = rangeSize ** count;
+    for (let code = 0; code < total; code++) {
+      let remainder = code;
+      const numbers = Array(count);
+      for (let position = count - 1; position >= 0; position--) {
+        numbers[position] = minimum + (remainder % rangeSize);
+        remainder = Math.floor(remainder / rangeSize);
       }
+      add(numbers);
     }
   } else {
-    // Randomized unique combinations for games that prohibit repeats.
-    const attempts = Math.max(50000, limit * 10000);
-    for (let attempt = 0; attempt < attempts && results.length < limit; attempt++) {
-      const available = Array.from({ length: rangeSize }, (_, index) => minimum + index);
-      for (let index = 0; index < count; index++) {
-        const pick = index + Math.floor(random() * (rangeSize - index));
-        [available[index], available[pick]] = [available[pick], available[index]];
-      }
-      consider(available.slice(0, count));
+    // Weighted deterministic sampling is based on the selected session's
+    // observed number frequencies and gaps, not on a session-blind random pool.
+    const seedText = [
+      config.key, fit.session, fit.target?.date || "start",
+      fit.target?.sequence || 0, fit.priorDraws.length, state.playableAssumptionSeed
+    ].join("|");
+    let seed = 2166136261;
+    for (const ch of seedText) {
+      seed ^= ch.charCodeAt(0);
+      seed = Math.imul(seed, 16777619) >>> 0;
     }
-
-    // Deterministic combination scan is a fallback for dense Do Not Replay sets.
-    if (results.length < limit) {
-      const indexes = Array.from({ length: count }, (_, index) => index);
-      let checked = 0;
-      const scanLimit = 2000000;
-      while (checked < scanLimit && results.length < limit) {
-        consider(indexes.map(index => minimum + index));
-        checked++;
-        let position = count - 1;
-        while (position >= 0 && indexes[position] === rangeSize - count + position) position--;
-        if (position < 0) break;
-        indexes[position]++;
-        for (let next = position + 1; next < count; next++) indexes[next] = indexes[next - 1] + 1;
+    const random = () => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const scoreMap = fit.valueScores[0];
+    const attempts = Math.max(30000, limit * 5000);
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const available = Array.from({ length: rangeSize }, (_, index) => minimum + index);
+      const numbers = [];
+      while (numbers.length < count && available.length) {
+        const weights = available.map(value => {
+          const score = scoreMap.get(value)?.score || 0;
+          return 0.025 + score * score;
+        });
+        const weightTotal = weights.reduce((sum, value) => sum + value, 0);
+        let pick = random() * weightTotal;
+        let chosen = weights.length - 1;
+        for (let index = 0; index < weights.length; index++) {
+          pick -= weights[index];
+          if (pick <= 0) { chosen = index; break; }
+        }
+        numbers.push(available.splice(chosen, 1)[0]);
       }
+      if (numbers.length === count) add(numbers);
     }
   }
-  return results;
+
+  return [...found.values()]
+    .sort((a,b) => b.playableScore - a.playableScore ||
+      playableComboIdentity(game,a).localeCompare(playableComboIdentity(game,b), undefined, {numeric:true}))
+    .slice(0, limit);
 }
 
 function renderPlayableAssumptions() {
   const game = currentGame();
   const config = game.config;
   const allowsRepeats = allowsRepeatedMainNumbers(config);
-  const excluded = repeatExclusions(game);
+  const excluded = selectedSessionRepeatExclusions(game);
   const candidates = makePlayableCandidates(game, excluded);
   const details = allowsRepeats ? [] : doNotReplayDetails(game, Number.MAX_SAFE_INTEGER);
   const gameKey = config.key;
@@ -1159,30 +2567,34 @@ function renderPlayableAssumptions() {
     + "<td>" + esc(entry.latestDate) + "</td></tr>"
   ).join("");
 
-  const candidateRows = candidates.map((numbers, index) =>
-    "<tr><td>" + (index + 1) + "</td>"
-    + '<td class="number">' + esc(formatCombo(game, numbers)) + "</td>"
-    + "<td>" + numbers.reduce((sum, value) => sum + value, 0) + "</td>"
-    + '<td>' + playableMatchMarkup(game, numbers) + '</td>'
-    + '<td><button type="button" class="button" data-action="playable-use-seed" data-playable-seed="' + index + '">Use as Seed</button></td></tr>'
-  ).join("");
+  const candidateRows = candidates.map((numbers, index) => {
+    const lastMatch=latestFullComboMatch(game,numbers);
+    return "<tr><td>" + (index + 1) + "</td>"
+      + '<td class="number">' + esc(formatCombo(game, numbers)) + "</td>"
+      + "<td>" + numbers.reduce((sum, value) => sum + value, 0) + "</td>"
+      + '<td><strong>' + (numbers.playableScore * 100).toFixed(1) + '%</strong></td>'
+      + '<td data-sort-value="' + esc(lastMatch?.date||"") + '">' + (lastMatch?.date?esc(lastMatch.date):"—") + '</td>'
+      + '<td>' + playableMatchMarkup(game, numbers) + '</td>'
+      + '<td><button type="button" class="button" data-action="playable-use-seed" data-playable-seed="' + index + '">Use as Seed</button></td></tr>';
+  }).join("");
 
   const firstSeed = candidates[0] || null;
   const seedMarkup = firstSeed
     ? '<section class="selected-actual playable-seed"><small>Playable assumption seed · candidate 1</small>'
       + '<strong class="candidate-value">' + esc(formatCombo(game, firstSeed)) + "</strong>"
+      + '<small>Selected-session historical fit: ' + (firstSeed.playableScore * 100).toFixed(1) + '%</small>'
       + '<div class="candidate-hits">' + playableMatchMarkup(game, firstSeed) + '</div>'
       + "<p>Load this playable combination into DIY Sliding Dial as the starting seed. The dial then shifts all main-number rows together.</p>"
       + '<button type="button" class="button primary" data-action="playable-use-seed" data-playable-seed="0">Use as DIY Seed</button></section>'
     : '<div class="empty">No playable seed found in the searched legal range.</div>';
 
   const seedSummary = ["pick3", "daily4"].includes(config.key) ? (() => {
-    const seed = seedForAssumptions(game);
-    if (!seed) return '<section class="panel"><h3>Seed-based straight and box assumptions</h3><p class="panel-note">Select a drawing or enter a seed in DIY Sliding Dial to build these two lists.</p><button class="button" data-feature="diy">Set seed</button></section>';
+    const seed = selectedDraw(game)?.numbers?.slice() || null;
+    if (!seed) return '<section class="panel"><h3>Seed-based straight and box assumptions</h3><p class="panel-note">Select a drawing to use its session-specific actual as the seed.</p></section>';
     const byType = seedDialRows(game, seed);
-    const makeRows = type => byType.filter(row => row.status.type === type).map(row => '<tr><td>' + (row.offset + 1) + '</td><td class="number">' + esc(formatCombo(game, row.numbers)) + '</td><td>' + esc(row.status.label) + '</td><td>' + row.numbers.reduce((a,b)=>a+b,0) + '</td></tr>').join("");
+    const makeRows = type => byType.filter(row => row.status.type === type).map(row => '<tr><td>' + (row.offset + 1) + '</td><td class="number">' + esc(formatCombo(game, row.numbers)) + '</td><td>' + esc(row.status.label) + '</td><td data-sort-value="' + esc(row.status.date||"") + '">' + (row.status.date?esc(row.status.date):"—") + '</td><td>' + row.numbers.reduce((a,b)=>a+b,0) + '</td></tr>').join("");
     const straight = makeRows("straight"), boxed = makeRows("boxed");
-    return '<section class="panel"><h3>Seed-based straight and box assumptions</h3><p class="panel-note">Seed: <strong>' + esc(formatCombo(game, seed)) + '</strong>. Candidate columns are generated from this seed. Straight means exact position order; Box means the same digits in another order. These are historical matches from the seed dial, not guaranteed next draws.</p><div class="grid-scroll"><h4>Next straight combinations</h4><table><thead><tr><th>Shift</th><th>Combination</th><th>Latest match</th><th>Sum</th></tr></thead><tbody>' + (straight || '<tr><td colspan="4" class="empty">No straight matches in this seed dial.</td></tr>') + '</tbody></table><h4>Next box combinations</h4><table><thead><tr><th>Shift</th><th>Combination</th><th>Latest match</th><th>Sum</th></tr></thead><tbody>' + (boxed || '<tr><td colspan="4" class="empty">No box matches in this seed dial.</td></tr>') + '</tbody></table></div></section>';
+    return '<section class="panel"><h3>Seed-based straight and box assumptions</h3><p class="panel-note">Selected-session seed: <strong>' + esc(formatCombo(game, seed)) + '</strong>. Candidate columns are generated from this selected drawing and checked against earlier drawings in this session only. Straight means exact position order; Box means the same digits in another order. These are historical matches, not guaranteed next draws.</p><div class="grid-scroll"><h4>Next straight combinations</h4><table><thead><tr><th>Shift</th><th>Combination</th><th>History status</th><th>Last Seen</th><th>Sum</th></tr></thead><tbody>' + (straight || '<tr><td colspan="5" class="empty">No straight matches in this seed dial.</td></tr>') + '</tbody></table><h4>Next box combinations</h4><table><thead><tr><th>Shift</th><th>Combination</th><th>History status</th><th>Last Seen</th><th>Sum</th></tr></thead><tbody>' + (boxed || '<tr><td colspan="5" class="empty">No box matches in this seed dial.</td></tr>') + '</tbody></table></div></section>';
   })() : "";
 
   const complementNote = config.key === "allornothing"
@@ -1193,446 +2605,92 @@ function renderPlayableAssumptions() {
       + '<p class="panel-note">Pick 3 and Daily 4 allow repeated digits. Historical actuals and mate columns are not blocked; only the currently selected actual combo is skipped.</p>'
       + '<p class="summary-line">' + excluded.size.toLocaleString() + " selected combo skipped while generating playable seeds.</p></section>"
     : '<section class="panel"><h3>Do Not Replay</h3>'
-      + '<p class="panel-note">Historical actual combinations and every complete mate column are blocked regardless of number order.' + esc(complementNote) + "</p>"
+      + '<p class="panel-note">Prior actual combinations and every complete mate column from the selected session are blocked, regardless of number order. Other sessions are not mixed in.' + esc(complementNote) + "</p>"
       + '<p class="summary-line"><strong>' + excluded.size.toLocaleString() + "</strong> unique combinations blocked · " + filteredDetails.length.toLocaleString() + " match the current filter.</p>"
       + '<div class="toolbar"><button type="button" class="button primary" data-action="refresh-playable">Find another set of playable combinations</button>'
       + '<input id="doNotReplaySearch" type="search" value="' + esc(state.doNotReplaySearches.get(gameKey) || "") + '" placeholder="Search combo, type, sum, or date" aria-label="Search Do Not Replay list"></div>'
       + '<div class="toolbar"><button type="button" class="button" data-action="dnr-prev-page" ' + (page <= 0 ? "disabled" : "") + '>Previous blocked combos</button>'
       + "<span class=\"muted\">Page " + (page + 1) + " of " + totalPages + " · " + pageSize + " per page</span>"
       + '<button type="button" class="button" data-action="dnr-next-page" ' + ((page + 1) * pageSize >= filteredDetails.length ? "disabled" : "") + '>More blocked combos</button></div>'
-      + '<div class="grid-scroll"><table><thead><tr><th>Reason</th><th>Combination</th><th>Sum</th><th>Last sourced</th></tr></thead><tbody>'
+      + '<div class="grid-scroll"><table><thead><tr><th>Reason</th><th>Combination</th><th>Sum</th><th>Last Seen</th></tr></thead><tbody>'
       + (blockedRows || '<tr><td colspan="4" class="empty">No historical combinations match this filter.</td></tr>')
       + "</tbody></table></div>"
-      + '<small class="muted">The full Do Not Replay set is used when checking every playable candidate; this table lets you browse it in pages.</small></section>';
+      + '<small class="muted">The selected session’s prior Do Not Replay set is used when checking every playable candidate; the selected result is held out.</small></section>';
 
   const rules = allowsRepeats
-    ? "Pick 3 and Daily 4 candidates may contain repeated digits."
-    : "Candidates contain the required number of unique main numbers and are excluded from the Do Not Replay set.";
+    ? "Pick 3 and Daily 4 retain P1/P2/P3/P4 order and allow repeated digits. Each position is ranked from this session’s own frequency and gap history."
+    : "Candidates contain the required number of unique main numbers and are ranked from the selected session’s number frequency and gap history. Prior actuals and mate columns are excluded.";
 
+  const playableContext = selectedSessionContext(game);
+  const playableSessionName = sessionLabel({ originalSession: playableContext.session });
   featureContent.innerHTML = drawControls(game)
-    + '<section class="panel"><h3>Playable assumptions for selected date/session</h3><p class="panel-note">Use the session controls above to move through historical drawings. The selected drawing sets the playable-assumption context. Candidate historical-match details below show where each combination appeared; they do not by themselves mean it caught the selected drawing.</p></section>'
+    + '<section class="panel"><h3>Playable assumptions · ' + esc(playableSessionName) + '</h3><p class="panel-note">Historical fit uses ' + playableContext.priorDraws.length.toLocaleString() + ' earlier ' + esc(playableSessionName) + ' drawings only. The selected result (' + esc(playableContext.target?.date || "—") + ') is held out. Fit index = frequency 45% + typical-gap fit 35% + current-gap recency 20%. Pick 3 and Daily 4 score each position separately and preserve digit order. This is a historical fit index, not a winning probability.</p></section>'
     + seedSummary + dnrMarkup
     + '<section class="panel"><h3>Playable assumption seed</h3>'
     + '<p class="panel-note">This generated combination is a playable starting seed, not a forecast. You can load it directly into DIY Sliding Dial.</p>'
     + seedMarkup
     + '<div class="toolbar"><button type="button" class="button primary" data-action="refresh-playable">Generate another playable seed set</button></div>'
     + "<h3>Other playable combinations</h3><p class=\"panel-note\">" + rules + "</p>"
-    + '<div class="grid-scroll"><table><thead><tr><th>#</th><th>Playable combination</th><th>Sum</th><th>Latest full-combo match</th><th></th></tr></thead><tbody>'
-    + (candidateRows || '<tr><td colspan="5" class="empty">No playable combinations found in the searched legal range.</td></tr>')
+    + '<div class="grid-scroll"><table><thead><tr><th>#</th><th>Playable combination</th><th>Sum</th><th>Session fit</th><th>Last Seen</th><th>Full-combo match</th><th></th></tr></thead><tbody>'
+    + (candidateRows || '<tr><td colspan="7" class="empty">No playable combinations found in the searched legal range.</td></tr>')
     + "</tbody></table></div></section>";
-}
-
-function historyStudyScopeOptions(game) {
-  const config = game.config;
-  const options = [];
-  if (allowsRepeatedMainNumbers(config)) {
-    options.push(["all", "Any matching position digit or exact combo"]);
-    options.push(["exact", "Exact ordered combination"]);
-    options.push(["normalized", "Same digits, order ignored"]);
-    options.push(["combo_gap:exact", "Exact combo occurrence gaps"]);
-    options.push(["combo_gap:normalized", "Normalized combo occurrence gaps"]);
-    const positions = config.count === 3 ? [["H","Hundreds"],["T","Tens"],["O","Ones"]]
-      : [["Th","Thousands"],["H","Hundreds"],["T","Tens"],["O","Ones"]];
-    positions.forEach(([key,label]) => options.push(["position:"+key, label+" position digit"]));
-    positions.forEach(([key,label]) => {
-      for (let n = 2; n <= 4; n++) options.push(["sequence:"+n+":"+key, label+" · "+n+"-draw sequence"]);
-    });
-    for (let n = 2; n <= 4; n++) options.push(["normalized_sequence:"+n, n+"-draw normalized-combination sequence"]);
-  } else {
-    options.push(["all", "Any shared main number"]);
-    options.push(["exact", "Exact main-number set (order ignored)"]);
-    options.push(["combo_gap:exact", "Combo occurrence gaps (exact set)"]);
-    for (let n = 0; n <= config.count; n++) options.push(["overlap:"+n, "Exactly "+n+" shared main numbers"]);
-    if (config.key === "allornothing") {
-      for (let n = 1; n <= 12; n++) options.push(["travel:"+n, "Build all "+n+"-number travel subsets"]);
-    }
-  }
-  return options;
-}
-
-function historyStudyCheckKey(game, anchor, scope, draw) {
-  return ["combopiece-history-study-v1", game.config.key, anchor.date,
-    anchor.originalSession || "draw", scope, draw.date, draw.originalSession || "draw"].join("|");
-}
-
-function historyStudyIsChecked(game, anchor, scope, draw) {
-  try { return localStorage.getItem(historyStudyCheckKey(game, anchor, scope, draw)) === "1"; }
-  catch (_) { return false; }
-}
-
-function historyStudySaveCheck(game, anchor, scope, draw, checked) {
-  try {
-    const key = historyStudyCheckKey(game, anchor, scope, draw);
-    if (checked) localStorage.setItem(key, "1");
-    else localStorage.removeItem(key);
-    return true;
-  } catch (_) { return false; }
-}
-
-function historyStudyCombinations(values, size, callback) {
-  const chosen = [];
-  function visit(start) {
-    if (chosen.length === size) { callback(chosen.slice()); return; }
-    const needed = size - chosen.length;
-    for (let i = start; i <= values.length - needed; i++) {
-      chosen.push(values[i]); visit(i + 1); chosen.pop();
-    }
-  }
-  visit(0);
-}
-
-function historyStudyComboGapBuild(game, anchorIndex, scope, direction) {
-  const draws = game.draws;
-  const positional = allowsRepeatedMainNumbers(game.config);
-  const normalized = scope === "combo_gap:normalized";
-  const anchorNumbers = draws[anchorIndex].numbers.slice();
-  const comboKey = values => {
-    const comparable = values.slice();
-    if (!positional || normalized) comparable.sort((a,b)=>a-b);
-    return comparable.join(",");
-  };
-  const target = comboKey(anchorNumbers);
-  const matches = [];
-  for (let index = 0; index < draws.length; index++) {
-    if (comboKey(draws[index].numbers) === target) matches.push({ draw:draws[index], index });
-  }
-  const dayNumber = dateText => {
-    const parts = String(dateText).split("-").map(Number);
-    return Date.UTC(parts[0], parts[1]-1, parts[2]) / 86400000;
-  };
-  const occurrences = matches.map((item, occurrenceIndex) => {
-    const previous = occurrenceIndex > 0 ? matches[occurrenceIndex-1] : null;
-    const drawDistance = previous ? item.index - previous.index : null;
-    const calendarDays = previous ? dayNumber(item.draw.date) - dayNumber(previous.draw.date) : null;
-    return {
-      ...item,
-      occurrence: occurrenceIndex + 1,
-      isAnchor: item.index === anchorIndex,
-      previous,
-      drawDistance,
-      drawsBetween: drawDistance == null ? null : Math.max(0, drawDistance - 1),
-      calendarDays,
-    };
-  });
-  const intervals = occurrences.filter(item => item.previous);
-  const gapCounts = new Map();
-  for (const item of intervals) {
-    const key = item.drawsBetween;
-    const stat = gapCounts.get(key) || { gap:key, count:0, daysTotal:0 };
-    stat.count++;
-    stat.daysTotal += item.calendarDays;
-    gapCounts.set(key, stat);
-  }
-  const distribution = [...gapCounts.values()]
-    .map(item => ({ ...item, averageDays:item.count ? item.daysTotal/item.count : 0 }))
-    .sort((a,b)=>b.count-a.count || a.gap-b.gap);
-  const gapValues = intervals.map(item=>item.drawsBetween).sort((a,b)=>a-b);
-  const median = gapValues.length
-    ? (gapValues.length % 2
-      ? gapValues[(gapValues.length-1)/2]
-      : (gapValues[gapValues.length/2-1]+gapValues[gapValues.length/2])/2)
-    : null;
-  const visible = occurrences.filter(item =>
-    direction === "all" ||
-    (direction === "before" && item.index <= anchorIndex) ||
-    (direction === "after" && item.index >= anchorIndex)
-  );
-  return {
-    mode:"combo-gap",
-    normalized,
-    targetKey:target,
-    occurrenceCount:occurrences.length,
-    intervalCount:intervals.length,
-    meanGap:gapValues.length ? gapValues.reduce((sum,value)=>sum+value,0)/gapValues.length : null,
-    medianGap:median,
-    minGap:gapValues.length ? gapValues[0] : null,
-    maxGap:gapValues.length ? gapValues.at(-1) : null,
-    distribution,
-    rows:visible,
-    priorCount:anchorIndex,
-    laterCount:Math.max(0,draws.length-anchorIndex-1),
-  };
-}
-
-function historyStudyBuild(game, anchorIndex, scope, direction, subset) {
-  const draws = game.draws;
-  const anchor = draws[anchorIndex];
-  const config = game.config;
-  const anchorNumbers = anchor.numbers.slice();
-  const priorCount = anchorIndex;
-  const laterCount = Math.max(0, draws.length - anchorIndex - 1);
-  const startIndex = direction === "before" ? 0 : anchorIndex + 1;
-  const endIndex = direction === "before" ? anchorIndex : draws.length;
-  const inDirection = index => direction === "all" || (direction === "before" && index < anchorIndex)
-    || (direction === "after" && index > anchorIndex);
-  const directionOf = index => index < anchorIndex ? "before" : "after";
-  const positional = allowsRepeatedMainNumbers(config);
-
-  if (scope.startsWith("combo_gap:")) {
-    return historyStudyComboGapBuild(game, anchorIndex, scope, direction);
-  }
-
-  if (scope.startsWith("travel:")) {
-    const size = Number(scope.split(":")[1]);
-    const normalizedAnchor = [...new Set(anchorNumbers)].sort((a,b) => a-b);
-    if (!Number.isInteger(size) || size < 1 || size > 12 || normalizedAnchor.length !== 12) {
-      return { error: "Travel subsets require an All or Nothing anchor containing 12 unique numbers." };
-    }
-    if (subset && subset.length === size) {
-      const subsetSet = new Set(subset);
-      const rows = [];
-      for (let i = 0; i < draws.length; i++) {
-        if (i === anchorIndex || !inDirection(i)) continue;
-        const draw = draws[i];
-        const drawSet = new Set(draw.numbers);
-        if ([...subsetSet].every(n => drawSet.has(n))) {
-          rows.push({ draw, index:i, direction:directionOf(i),
-            overlap: normalizedAnchor.filter(n => drawSet.has(n)).length,
-            matched: subset.slice() });
-        }
-      }
-      return { mode:"travel-detail", size, subset, rows, priorCount, laterCount };
-    }
-    const counts = new Map();
-    historyStudyCombinations(normalizedAnchor, size, values => counts.set(values.join(","), { subset:values, before:0, after:0 }));
-    for (let i = 0; i < draws.length; i++) {
-      if (i === anchorIndex || !inDirection(i)) continue;
-      const present = normalizedAnchor.filter(n => draws[i].numbers.includes(n));
-      if (present.length < size) continue;
-      historyStudyCombinations(present, size, values => {
-        const item = counts.get(values.join(","));
-        if (item) item[directionOf(i)]++;
-      });
-    }
-    const groups = [...counts.values()].map(item => ({
-      subset:item.subset, prior:item.before, later:item.after, total:item.before+item.after
-    }));
-    return { mode:"travel-groups", size, groups, priorCount, laterCount };
-  }
-
-  if (scope.startsWith("sequence:") || scope.startsWith("normalized_sequence:")) {
-    const normalized = scope.startsWith("normalized_sequence:");
-    const parts = scope.split(":");
-    const length = Number(normalized ? parts[1] : parts[1]);
-    const positionName = normalized ? null : parts[2];
-    const names = config.count === 3 ? ["H","T","O"] : ["Th","H","T","O"];
-    const positionIndex = normalized ? null : names.indexOf(positionName);
-    const sequenceStart = anchorIndex - length + 1;
-    if (![2,3,4].includes(length) || sequenceStart < 0 || (!normalized && positionIndex < 0)) {
-      return { error: sequenceStart < 0 ? "There are not enough earlier drawings to form this anchor sequence." : "The selected sequence type is not supported." };
-    }
-    const patternFor = draw => normalized
-      ? draw.numbers.slice().sort((a,b)=>a-b).join(",")
-      : String(draw.numbers[positionIndex]);
-    const anchorPattern = draws.slice(sequenceStart, anchorIndex + 1).map(patternFor);
-    const rows = [];
-    for (let first = 0; first <= draws.length - length; first++) {
-      const last = first + length - 1;
-      if (!(last < sequenceStart || first > anchorIndex)) continue;
-      const rowDirection = last < sequenceStart ? "before" : "after";
-      if (direction !== "all" && direction !== rowDirection) continue;
-      const window = draws.slice(first, last + 1);
-      if (window.map(patternFor).join("|") !== anchorPattern.join("|")) continue;
-      rows.push({ draw:window[window.length-1], index:last, direction:rowDirection, sequence:window });
-    }
-    return { mode:"sequence", normalized, length, positionName, anchorPattern,
-      anchorSequence:draws.slice(sequenceStart,anchorIndex+1), rows, priorCount, laterCount };
-  }
-
-  const anchorSorted = anchorNumbers.slice().sort((a,b)=>a-b);
-  const anchorKey = anchorNumbers.join(",");
-  const normalizedKey = anchorSorted.join(",");
-  const anchorSet = new Set(anchorNumbers);
-  const names = config.count === 3 ? ["H","T","O"] : ["Th","H","T","O"];
-  const positionName = scope.startsWith("position:") ? scope.slice(9) : null;
-  const positionIndex = positionName ? names.indexOf(positionName) : -1;
-  const overlapFilter = scope.startsWith("overlap:") ? Number(scope.split(":")[1]) : null;
-  const rows = [];
-  for (let i = 0; i < draws.length; i++) {
-    if (i === anchorIndex || !inDirection(i)) continue;
-    const draw = draws[i];
-    const nums = draw.numbers;
-    const sorted = nums.slice().sort((a,b)=>a-b);
-    const exactOrdered = positional ? nums.join(",") === anchorKey : sorted.join(",") === normalizedKey;
-    const normalizedMatch = positional && sorted.join(",") === normalizedKey;
-    const positions = positional ? nums.map((value,index)=>value===anchorNumbers[index] ? index : -1).filter(index=>index>=0) : [];
-    const overlap = positional
-      ? nums.reduce((count,value,index)=>count+(value===anchorNumbers[index] ? 1 : 0),0)
-      : nums.filter(value=>anchorSet.has(value)).length;
-    let include = false;
-    if (scope === "all") include = positional ? (positions.length > 0 || exactOrdered) : overlap > 0;
-    else if (scope === "exact") include = exactOrdered;
-    else if (scope === "normalized") include = normalizedMatch;
-    else if (positionIndex >= 0) include = nums[positionIndex] === anchorNumbers[positionIndex];
-    else if (overlapFilter !== null) include = overlap === overlapFilter;
-    if (!include) continue;
-    rows.push({ draw, index:i, direction:directionOf(i), overlap,
-      exact:exactOrdered, normalized:normalizedMatch, positions });
-  }
-  return { mode:"matches", rows, priorCount, laterCount };
-}
-
-function historyStudyDrawText(game, draw) {
-  const main = formatCombo(game, draw.numbers);
-  const special = game.config.special && draw.special != null
-    ? " · "+game.config.special.label+" "+pad2(draw.special) : "";
-  return main + special;
-}
-
-function renderHistoryStudy() {
-  const game = currentGame();
-  const anchor = selectedDraw(game);
-  if (!anchor) {
-    featureContent.innerHTML = '<section class="panel"><h3>History study</h3><p class="empty">No anchor drawing is loaded.</p></section>';
-    return;
-  }
-  const view = state.historyStudy;
-  const options = historyStudyScopeOptions(game);
-  if (!options.some(([value]) => value === view.scope)) {
-    view.scope = "all"; view.subset = null; view.offset = 0;
-  }
-  const scopeOptions = options.map(([value,label]) =>
-    '<option value="'+esc(value)+'" '+(view.scope===value?'selected':'')+'>'+esc(label)+'</option>').join("");
-  const directionOptions = [["all","Earlier and later"],["before","Earlier only"],["after","Later only"]]
-    .map(([value,label])=>'<option value="'+value+'" '+(view.direction===value?'selected':'')+'>'+label+'</option>').join("");
-  const anchorOrder = historyStudyDrawText(game, anchor);
-  const normalized = allowsRepeatedMainNumbers(game.config)
-    ? '<div><b>Normalized digits:</b> '+esc(anchor.numbers.slice().sort((a,b)=>a-b).join(""))+'</div>'
-    : '<div><b>Normalized set:</b> '+esc(anchor.numbers.slice().sort((a,b)=>a-b).map(pad2).join(" · "))+'</div>';
-  const chronologicalIndex = state.selectedIndex + 1;
-  const scopeKey = view.subset ? view.scope+":"+view.subset.join(",") : view.scope;
-  const reviewScope = scopeKey;
-  const cacheKey = [game.config.key, anchor.date, anchor.originalSession||"draw", view.direction, scopeKey].join("|");
-  let result = view.cache.get(cacheKey);
-  if (!result) {
-    result = historyStudyBuild(game, state.selectedIndex, view.scope, view.direction, view.subset);
-    view.cache.set(cacheKey,result);
-    if (view.cache.size > 24) view.cache.delete(view.cache.keys().next().value);
-  }
-  const rows = result.rows || result.groups || [];
-  const total = rows.length;
-  const pageSize = 100;
-  const start = Math.min(view.offset, total ? Math.floor((total-1)/pageSize)*pageSize : 0);
-  const page = rows.slice(start, start+pageSize);
-  const end = Math.min(start+pageSize,total);
-  let summary = '<div class="study-anchor"><b>'+esc(game.config.title)+' · '+esc(anchor.date)+' · '+esc(sessionLabel(anchor))+'</b>'
-    +'<div><b>Actual drawing:</b> '+esc(anchorOrder)+'</div>'+normalized
-    +'<div class="muted">Chronological draw '+chronologicalIndex.toLocaleString()+' of '+game.draws.length.toLocaleString()
-    +' · '+(result.mode === "combo-gap" ? 'the anchor is included as an occurrence' : 'comparison excludes the anchor itself')+' · historical sessions remain as recorded.</div></div>';
-  if (result.mode === "travel-groups") {
-    summary += '<p class="summary-line">Generated all '+total.toLocaleString()+' possible '+result.size+'-number subsets from the normalized 12-number anchor. Each count is a historical drawing containing every number in that subset. Groups are listed in combination order, not ranked.</p>';
-  } else if (result.mode === "travel-detail") {
-    summary += '<p class="summary-line">Every drawing containing all numbers in subset '+result.subset.map(pad2).join(" · ")+'. Actual drawing order is retained.</p>';
-  } else if (result.mode === "combo-gap") {
-    const mean = result.meanGap == null ? "—" : result.meanGap.toFixed(1);
-    const median = result.medianGap == null ? "—" : result.medianGap.toLocaleString();
-    const min = result.minGap == null ? "—" : result.minGap.toLocaleString();
-    const max = result.maxGap == null ? "—" : result.maxGap.toLocaleString();
-    summary += '<p class="summary-line">Found '+result.occurrenceCount.toLocaleString()+' occurrences of this same '+(result.normalized?'normalized':'exact')+' combination across the full history, including the anchor. '+result.intervalCount.toLocaleString()+' consecutive-occurrence gaps were measured. Gap values below count the drawings between matches, not including either matching draw.</p>';
-    summary += '<div class="study-gap-metrics"><div><b>'+mean+'</b><small>Mean intervening draws</small></div><div><b>'+median+'</b><small>Median intervening draws</small></div><div><b>'+min+'–'+max+'</b><small>Observed range</small></div></div>';
-  } else if (result.mode === "sequence") {
-    const pattern = result.anchorPattern.map(x=>result.normalized?x.split(",").map(Number).join(""):x).join(" → ");
-    summary += '<p class="summary-line">Anchor sequence ('+result.length+' consecutive chronological draws): '+esc(pattern)
-      +'. Matching windows cannot overlap the anchor sequence.</p>';
-  } else {
-    summary += '<p class="summary-line">'+result.priorCount.toLocaleString()+' earlier drawings · '+result.laterCount.toLocaleString()+' later drawings available for comparison.</p>';
-  }
-  let tableHead, tableRows;
-  if (result.mode === "travel-groups") {
-    tableHead = "<tr><th>Subset</th><th>Earlier</th><th>Later</th><th>Total</th><th></th></tr>";
-    tableRows = page.map(item=>'<tr><td class="number">'+item.subset.map(pad2).join(" · ")+'</td>'
-      +'<td>'+item.prior.toLocaleString()+'</td><td>'+item.later.toLocaleString()+'</td>'
-      +'<td><b>'+item.total.toLocaleString()+'</b></td><td><button class="button" data-study-subset="'+item.subset.join(",")+'">View drawings</button></td></tr>').join("");
-  } else if (result.mode === "combo-gap") {
-    tableHead = "<tr><th>Reviewed</th><th>Occurrence</th><th>Date</th><th>Session</th><th>Actual combo</th><th>Draws between</th><th>Days since previous</th><th>Previous occurrence</th></tr>";
-    tableRows = page.map(item => {
-      const draw = item.draw;
-      const checked = historyStudyIsChecked(game,anchor,reviewScope,draw);
-      const previous = item.previous
-        ? esc(item.previous.draw.date+" "+sessionLabel(item.previous.draw))
-        : "First recorded occurrence";
-      const gap = item.drawsBetween == null ? "—" : item.drawsBetween.toLocaleString();
-      const days = item.calendarDays == null ? "—" : item.calendarDays.toLocaleString();
-      const anchorMark = item.isAnchor ? ' <span class="study-anchor-mark">ANCHOR</span>' : "";
-      return '<tr><td><input type="checkbox" data-study-check="1" data-study-date="'+draw.date+'" data-study-session="'+(draw.originalSession||"draw")+'" '+(checked?'checked':'')+' aria-label="Mark occurrence reviewed"></td>'
-        +'<td>'+item.occurrence.toLocaleString()+anchorMark+'</td><td>'+draw.date+'</td><td>'+esc(sessionLabel(draw))+'</td>'
-        +'<td class="study-actual-drawing">'+esc(historyStudyDrawText(game,draw))+'</td><td><b>'+gap+'</b></td><td>'+days+'</td><td>'+previous+'</td></tr>';
-    }).join("");
-  } else if (result.mode === "sequence") {
-    tableHead = "<tr><th>Reviewed</th><th>Start → End</th><th>Actual drawings in sequence</th></tr>";
-    tableRows = page.map(item=>{
-      const startDraw=item.sequence[0], endDraw=item.sequence[item.sequence.length-1];
-      const checked=historyStudyIsChecked(game,anchor,reviewScope,endDraw);
-      const pattern=item.sequence.map(draw=>result.normalized
-        ? draw.numbers.slice().sort((a,b)=>a-b).join("")
-        : String(draw.numbers[result.positionName==="H"? (game.config.count===3?0:1) : result.positionName==="T"? (game.config.count===3?1:2) : result.positionName==="O"?game.config.count-1:0]));
-      return '<tr><td><input type="checkbox" data-study-check="1" data-study-date="'+endDraw.date+'" data-study-session="'+(endDraw.originalSession||"draw")+'" '+(checked?'checked':'')+' aria-label="Mark sequence reviewed"></td>'
-        +'<td>'+startDraw.date+' → '+endDraw.date+'</td><td class="study-actual-sequence">'+item.sequence.map(d=>esc(d.date+' '+sessionLabel(d)+' ['+historyStudyDrawText(game,d)+']')).join('<br>')+'</td></tr>';
-    }).join("");
-  } else {
-    tableHead = "<tr><th>Reviewed</th><th>Date</th><th>Session</th><th>Direction</th><th>Actual drawing</th><th>Match evidence</th></tr>";
-    tableRows = page.map(item=>{
-      const draw=item.draw, checked=historyStudyIsChecked(game,anchor,reviewScope,draw);
-      let evidence=[];
-      if (allowsRepeatedMainNumbers(game.config)) {
-        if (item.exact) evidence.push("Exact ordered combination");
-        if (item.normalized && !item.exact) evidence.push("Same digits in a different order");
-        if (item.positions.length) evidence.push("Same-position digits: "+item.positions.map(i=>"P"+(i+1)+"="+anchor.numbers[i]).join(", "));
-        if (view.scope.startsWith("position:")) evidence.push("Selected position repeated");
-      } else {
-        if (item.exact) evidence.push("Exact main-number set");
-        evidence.push("Shared main numbers: "+item.overlap+"/"+game.config.count);
-      }
-      return '<tr><td><input type="checkbox" data-study-check="1" data-study-date="'+draw.date+'" data-study-session="'+(draw.originalSession||"draw")+'" '+(checked?'checked':'')+' aria-label="Mark drawing reviewed"></td>'
-        +'<td>'+draw.date+'</td><td>'+esc(sessionLabel(draw))+'</td><td>'+item.direction+'</td>'
-        +'<td class="study-actual-drawing">'+esc(historyStudyDrawText(game,draw))+'</td><td>'+esc(evidence.join(" · ")||"Match")+'</td></tr>';
-    }).join("");
-  }
-  const pager = '<div class="toolbar study-pager"><button class="button" data-study-page="-1" '+(view.offset<=0?'disabled':'')+'>Previous</button>'
-    +'<span>'+ (total? (start+1).toLocaleString()+"–"+end.toLocaleString():"0")+' of '+total.toLocaleString()+'</span>'
-    +'<button class="button" data-study-page="1" '+(end>=total?'disabled':'')+'>Next</button></div>';
-  const gapDistribution = result.mode === "combo-gap"
-    ? '<section class="study-gap-distribution"><h4>Observed gap frequency</h4><p class="muted">Top 30 gap lengths across all consecutive occurrences in the full history, regardless of the direction filter above.</p><div class="grid-scroll"><table><thead><tr><th>Intervening draws</th><th>Occurrences</th><th>Share of gaps</th><th>Average calendar days</th></tr></thead><tbody>'
-      +(result.distribution.length
-        ? result.distribution.slice(0,30).map(item=>'<tr><td>'+item.gap.toLocaleString()+'</td><td>'+item.count.toLocaleString()+'</td><td>'+((item.count/result.intervalCount)*100).toFixed(2)+'%</td><td>'+item.averageDays.toFixed(1)+'</td></tr>').join("")
-        : '<tr><td colspan="4" class="empty">A second occurrence has not been recorded yet.</td></tr>')
-      +'</tbody></table></div></section>'
-    : "";
-  const detailButton = result.mode==="travel-detail"
-    ? '<button class="button" data-study-back>Back to subset list</button>' : "";
-  featureContent.innerHTML = '<section class="panel history-study-panel"><h3>History Study</h3>'
-    +'<p class="panel-note">The selected drawing is the anchor. Compare it with the entire loaded history while preserving the source session and original number order.</p>'
-    +drawControls(game)
-    +'<div class="toolbar study-controls"><label for="historyStudyScope">Study</label><select id="historyStudyScope">'+scopeOptions+'</select>'
-    +'<label for="historyStudyDirection">Direction</label><select id="historyStudyDirection">'+directionOptions+'</select>'+detailButton+'</div>'
-    +summary
-    +gapDistribution
-    +(result.error?'<div class="empty">'+esc(result.error)+'</div>':(result.mode==="travel-groups" || total? pager:'<p class="empty">No matching historical drawings were found.</p>'))
-    +'<div class="grid-scroll study-table-wrap"><table class="study-table"><thead>'+tableHead+'</thead><tbody>'
-    +(tableRows||'<tr><td colspan="6" class="empty">No results on this page.</td></tr>')+'</tbody></table></div>'
-    +(result.mode==="travel-groups" || total?pager:"")
-    +'<p class="muted study-footnote">Review checkboxes are saved on this device in the app’s local storage. Bonus and special balls are shown when present, but are not included in main-number matching.</p></section>';
 }
 
 function renderSpecial() {
   const game = currentGame();
-  const { config, derived, draws } = game;
+  const { config } = game;
   if (!config.special) return;
-  const lastSequence = draws.length;
-  const rows = derived.specialValues.map((ball, index) => {
-    const stat = derived.specialStats.get(ball);
-    const currentGap = lastSequence - (derived.specialHistory.slice().reverse().find(event => event.ball === ball)?.sequence || 0);
-    const counts = new Map();
-    for (const gap of stat.gaps) counts.set(gap, (counts.get(gap) || 0) + 1);
-    const typical = [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? "—";
-    return `<tr><td>${index + 1}</td><td class="number">${pad2(ball)}</td><td>${stat.calls}</td><td>${esc(stat.lastDate || "Never")}</td><td>${currentGap}</td><td>${typical}</td></tr>`;
-  }).join("");
-  const history = derived.specialHistory.slice(-100).reverse().map(event => `<tr><td>${event.sequence}</td><td>${esc(event.date)}</td><td>${pad2(event.ball)}</td><td>${event.gap ?? "—"}</td></tr>`).join("");
-  featureContent.innerHTML = `
-    <section class="panel"><h3>${esc(config.special.label)} queue</h3><p class="panel-note">The queue follows observed special-ball values in draw order.</p>
-      <div class="grid-scroll"><table><thead><tr><th>Queue position</th><th>${esc(config.special.label)}</th><th>Calls</th><th>Last called</th><th>Current gap</th><th>Typical gap</th></tr></thead><tbody>${rows}</tbody></table></div>
-    </section>
-    <section class="panel"><h3>Recent ${esc(config.special.label)} history</h3><div class="grid-scroll"><table><thead><tr><th>Sequence</th><th>Date</th><th>${esc(config.special.label)}</th><th>Gap</th></tr></thead><tbody>${history}</tbody></table></div></section>`;
+  const { target, session, priorDraws } = selectedSessionContext(game);
+  const min = config.special.min ?? 1;
+  const max = config.special.max;
+  const stats = [];
+  for (let ball = min; ball <= max; ball++) {
+    const seen = [];
+    priorDraws.forEach((draw,index) => {
+      if (draw.special === ball) seen.push({ sequence:index+1,date:draw.date });
+    });
+    const gaps = seen.slice(1).map((item,index) => item.sequence-seen[index].sequence);
+    const gapCounts = new Map();
+    for (const gap of gaps) gapCounts.set(gap,(gapCounts.get(gap)||0)+1);
+    const typical = [...gapCounts].sort((a,b)=>b[1]-a[1]||a[0]-b[0])[0]?.[0] ?? "—";
+    const last = seen.at(-1);
+    stats.push({ball,calls:seen.length,lastSequence:last?.sequence||0,lastDate:last?.date||"Never",
+      currentGap:last?priorDraws.length-last.sequence:priorDraws.length,typical});
+  }
+  stats.sort((a,b)=>b.calls-a.calls||b.lastSequence-a.lastSequence||a.ball-b.ball);
+  const rows = stats.map((stat,index) =>
+    "<tr><td>" + esc(sessionLabel({originalSession:session})) + "</td><td>" + (index+1) +
+    "</td><td class=\"number\">" + pad2(stat.ball) + "</td><td>" + stat.calls + "</td><td>" +
+    esc(stat.lastDate) + "</td><td>" + stat.currentGap + "</td><td>" + stat.typical + "</td></tr>"
+  ).join("");
+  const lastSpecialSequence = new Map();
+  const historyRecords = priorDraws.map((draw,index) => {
+    const sequence = index + 1;
+    const ball = draw.special;
+    const gap = ball == null || !lastSpecialSequence.has(ball)
+      ? null
+      : sequence - lastSpecialSequence.get(ball);
+    if (ball != null) lastSpecialSequence.set(ball, sequence);
+    return { draw, sequence, gap };
+  });
+  const history = historyRecords.slice(-100).reverse().map(item =>
+    "<tr><td>" + esc(sessionLabel({originalSession:session})) + "</td><td>" +
+    (game.draws.indexOf(item.draw)+1) + "</td><td>" + item.sequence + "</td><td>" +
+    esc(item.draw.date) + "</td><td>" + (item.draw.special==null?"—":pad2(item.draw.special)) +
+    "</td><td>" + (item.gap ?? "—") + "</td></tr>"
+  ).join("");
+  const targetText = target
+    ? " · target held out: " + esc(target.date) + " · " + esc(sessionLabel(target)) + " · " + esc(formatCombo(game,target.numbers))
+    : "";
+  featureContent.innerHTML =
+    "<section class=\"panel\"><h3>" + esc(config.special.label) + " queue · " +
+    esc(sessionLabel({originalSession:session})) + "</h3><p class=\"panel-note\">Rankings and gaps use only prior drawings in the selected session. Other sessions and the selected result are excluded.</p><p class=\"summary-line\">" +
+    priorDraws.length.toLocaleString() + " prior session drawings" + targetText + "</p>" +
+    "<div class=\"grid-scroll\"><table><thead><tr><th>Session</th><th>Queue position</th><th>" + esc(config.special.label) +
+    "</th><th>Calls</th><th>Last Seen</th><th>Current gap</th><th>Typical gap</th></tr></thead><tbody>" + rows +
+    "</tbody></table></div></section><section class=\"panel\"><h3>Recent " + esc(config.special.label) +
+    " history · " + esc(sessionLabel({originalSession:session})) + "</h3><div class=\"grid-scroll\"><table><thead><tr><th>Session</th><th>Global sequence</th><th>Session sequence</th><th>Date</th><th>" +
+    esc(config.special.label) + "</th><th>Session gap</th></tr></thead><tbody>" + history + "</tbody></table></div></section>";
 }
 
 function drawControls(game) {
@@ -1652,10 +2710,15 @@ function getDialStats(game, position) {
   const lastIndex = new Map();
   const lastUseValue = new Map();
   const lastUseClass = new Map();
-  game.draws.forEach((draw, index) => {
+  const selectedDrawForSession = game.draws[state.selectedIndex];
+  const selectedSession = drawSessionKey(game, selectedDrawForSession);
+  game.draws.forEach((draw, globalIndex) => {
+    const drawSession = drawSessionKey(game, draw);
+    if (globalIndex >= state.selectedIndex || drawSession !== selectedSession) return;
     const value = isSpecial ? draw.special : draw.numbers[position];
     if (value == null) return;
-    const use = { index, date: draw.date, session: draw.originalSession || "draw" };
+    const index = events.length;
+    const use = { index, globalIndex, date: draw.date, session: draw.originalSession || "draw" };
     events.push({ index, value, date: draw.date, session: use.session });
     counts.set(value, (counts.get(value) || 0) + 1);
     lastIndex.set(value, index);
@@ -1685,33 +2748,132 @@ function getDialStats(game, position) {
   }));
   const bestNumber = best == null ? null : valuesByClass[best].values
     .sort((a, b) => (counts.get(b) || 0) - (counts.get(a) || 0) || a - b)[0] ?? null;
-  return { currentValue, currentClass, bestClass: best, bestNumber, valuesByClass, counts, lastIndex, lastUseValue, lastUseClass, total: events.length };
+  return { currentValue, currentClass, bestClass: best, bestNumber, valuesByClass, counts, lastIndex, lastUseValue, lastUseClass, total: events.length, session: selectedSession };
+}
+
+function renderDialComboFamily(game) {
+  const draw = selectedDraw(game);
+  const host = document.getElementById("dialComboFamily");
+  if (!host || !draw?.numbers?.length) return;
+
+  const normalized = draw.numbers.slice().sort((a, b) => a - b);
+  const normalizedKey = normalized.join(",");
+  const normalizedText = normalized.map(number => pad2(number)).join(" · ");
+  const isSmallOrderedGame = ["pick3", "daily4"].includes(game.config.key);
+
+  if (isSmallOrderedGame) {
+    const counts = new Map();
+    normalized.forEach(number => counts.set(number, (counts.get(number) || 0) + 1));
+    const permutations = [];
+    const build = prefix => {
+      if (prefix.length === normalized.length) {
+        permutations.push(prefix.slice());
+        return;
+      }
+      for (const [number, count] of counts) {
+        if (!count) continue;
+        counts.set(number, count - 1);
+        prefix.push(number);
+        build(prefix);
+        prefix.pop();
+        counts.set(number, count);
+      }
+    };
+    build([]);
+
+    const rows = permutations.map(numbers => {
+      const key = numbers.join(",");
+      const occurrences = game.draws.filter(item => item.numbers?.join(",") === key);
+      const latest = occurrences.at(-1);
+      const isSelected = key === draw.numbers.join(",");
+      return "<tr class=\"" + (isSelected ? "selected-row" : "") + "\"><td class=\"number\">" +
+        numbers.map(number => String(number)).join("") + (isSelected ? " · selected" : "") +
+        "</td><td>" + occurrences.length + "</td><td>" +
+        (latest ? esc(latest.date + " · " + sessionLabel(latest)) : "Not seen in loaded history") +
+        "</td></tr>";
+    }).join("");
+
+    host.innerHTML = "<section class=\"panel\"><h3>Permutation family and mates</h3>" +
+      "<p class=\"panel-note\">Normalized family: <strong class=\"number\">" +
+      normalized.map(number => String(number)).join("") +
+      "</strong>. Each distinct ordering is listed once. The selected straight is marked; other orderings are its mates. Only exact ordered history matches count as occurrences.</p>" +
+      "<div class=\"grid-scroll\"><table><thead><tr><th>Permutation</th><th>Exact calls</th><th>Last Seen</th></tr></thead><tbody>" +
+      rows + "</tbody></table></div></section>";
+    return;
+  }
+
+  if (game.config.key === "allornothing") {
+    host.innerHTML = "";
+    return;
+  }
+
+  const matches = game.draws.filter(item =>
+    item.numbers?.length === normalized.length &&
+    item.numbers.slice().sort((a, b) => a - b).join(",") === normalizedKey
+  );
+  const rows = matches.slice().reverse().map(item =>
+    "<tr><td>" + esc(item.date) + "</td><td>" + esc(sessionLabel(item)) +
+    "</td><td class=\"number\">" + esc(item.combo || item.numbers.map(number => pad2(number)).join(" · ")) +
+    "</td></tr>"
+  ).join("");
+
+  host.innerHTML = "<section class=\"panel\"><h3>Normalized combination and mates</h3>" +
+    "<p class=\"panel-note\">Large-game combinations are order-independent. This normalized combination appears once as the primary entry; matching historical arrangements are grouped below as its mates. Special balls are not included.</p>" +
+    "<p class=\"summary-line\"><strong class=\"number\">" + esc(normalizedText) +
+    "</strong> · " + matches.length + " matching historical appearance" + (matches.length === 1 ? "" : "s") + "</p>" +
+    "<div class=\"grid-scroll\"><table><thead><tr><th>Date</th><th>Session</th><th>Draw arrangement (mate)</th></tr></thead><tbody>" +
+    (rows || "<tr><td colspan=\"3\" class=\"empty\">No matching appearances in loaded history.</td></tr>") +
+    "</tbody></table></div></section>";
 }
 
 function renderDial() {
   const game = currentGame();
   featureContent.innerHTML = `
     <section class="panel"><h3>Sliding dial</h3><p class="panel-note">Each position has one aligned value only. The other columns are mates, not additional alignments.</p>
-      ${sessionLegendHTML()}
+      <div class="session-legend dial-class-legend"><span><i class="swatch-used"></i>Used number</span><span>Each number shows days since last seen in this session; hover for date/session</span><span><b class="dial-member-hit">HIT</b> Selected draw number</span></div>
       ${drawControls(game)}
       <div id="dialContent"></div>
-    </section>`;
+    </section>
+    <div id="dialComboFamily"></div>`;
   drawWheel(game);
+  renderDialComboFamily(game);
 }
 
 function dialShift(length, rotation) {
   return (((rotation / 36) % length) + length) % length;
 }
 
-const DIAL_SESSION_SHORT = { morning: "mor", day: "day", evening: "eve", night: "nit" };
-function dialUseText(use, compact = false) {
+function dialDaysAgoText(use) {
   if (!use?.date) return "—";
-  const parts = use.date.split("-");
-  const md = `${parts[1]}-${parts[2]}`;
+  const raw = String(use.date).trim();
+  let year, month, day;
+  let match = raw.match(/^([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})$/);
+  if (match) {
+    year = Number(match[1]); month = Number(match[2]); day = Number(match[3]);
+  } else {
+    match = raw.match(/^([0-9]{1,2})\/([0-9]{1,2})\/([0-9]{4})$/);
+    if (!match) return "—";
+    month = Number(match[1]); day = Number(match[2]); year = Number(match[3]);
+  }
+  const drawn = new Date(Date.UTC(year, month - 1, day));
+  if (drawn.getUTCFullYear() !== year || drawn.getUTCMonth() !== month - 1 || drawn.getUTCDate() !== day) return "—";
+  const now = new Date();
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+  const elapsed = Math.floor((today - drawn.getTime()) / 86400000);
+  if (elapsed < 0) return "Future";
+  return elapsed === 1 ? "1 day ago" : elapsed + " days ago";
+}
+
+function dialUseText(use) {
+  if (!use?.date) return "—";
+  const rawDate = String(use.date);
+  const isoDate = rawDate.match(/^([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})$/);
+  const displayDate = isoDate
+    ? `${isoDate[2].padStart(2, "0")}/${isoDate[3].padStart(2, "0")}/${isoDate[1]}`
+    : rawDate;
   const session = String(use.session || "").toLowerCase();
-  if (!session || session === "draw") return md;
-  const short = DIAL_SESSION_SHORT[session] || session.slice(0, 3);
-  return compact ? `${md}·${short[0].toUpperCase()}` : `${md} ${short}`;
+  if (!session || session === "draw") return displayDate;
+  return `${displayDate}${session[0].toUpperCase()}`;
 }
 
 function dialSessionClass(use) {
@@ -1724,18 +2886,51 @@ function sessionLegendHTML() {
   return `<div class="session-legend">${items.map(([key, label]) => `<span><i class="swatch-${key}"></i>${esc(label[0].toUpperCase() + label.slice(1))}</span>`).join("")}</div>`;
 }
 
-function dialClassCellsHTML(data, rotation) {
+function dialColumnRecencyRanks(values, getUse, preferredValue) {
+  const ordered = values.slice().sort((a, b) => {
+    const aIndex = getUse(a)?.index ?? -1;
+    const bIndex = getUse(b)?.index ?? -1;
+    if (aIndex !== bIndex) return bIndex - aIndex;
+    if (a === preferredValue && b !== preferredValue) return -1;
+    if (b === preferredValue && a !== preferredValue) return 1;
+    return a - b;
+  });
+  return new Map(ordered.map((value, index) => [value, index + 1]));
+}
+
+function dialClassCellsHTML(data, rotation, position) {
   const length = 10;
   const shiftIndex = (((Math.round(rotation / 36) % length) + length) % length);
+  const game = currentGame();
+  const draw = game ? selectedDraw(game) : null;
+  const selectedHitValue = game && position === game.config.count && game.config.special
+    ? draw?.special
+    : draw?.numbers?.[position];
+  const rankByEnding = dialColumnRecencyRanks(
+    Array.from({ length }, (_, ending) => ending),
+    ending => data.lastUseClass?.get(ending),
+    data.currentClass
+  );
   return Array.from({ length }, (_, index) => {
     const value = (index + shiftIndex) % length;
     const ending = value % 10;
     const use = data.lastUseClass?.get(value);
     const members = (data.valuesByClass?.[value]?.values || []).filter(number => (data.counts?.get(number) || 0) > 0);
-    const memberText = members.length ? members.map(number => String(number).padStart(2, "0")).join(", ") : "None used yet";
+    const memberText = members.length ? members.map(number => pad2(number)).join(", ") : "None used yet";
+    const memberCells = members.length
+      ? members.map(number => {
+          const numberUse = data.lastUseValue?.get(number);
+          const dateText = dialUseText(numberUse);
+          const ageText = dialDaysAgoText(numberUse);
+          const selectedHit = number === data.currentValue && number === selectedHitValue;
+          const hitLabel = selectedHit ? '<small class="dial-member-hit">HIT</small>' : "";
+          return `<span class="dial-member-cell${selectedHit ? " selected-hit" : ""}" title="Number ${pad2(number)} · last seen ${esc(dateText)} · ${esc(ageText)}">` +
+            `<b>${pad2(number)}</b><small class="dial-member-age">${esc(ageText)}</small>${hitLabel}</span>`;
+        }).join("")
+      : '<span class="dial-member-empty">—</span>';
     const title = `Ending digit ${value}: used numbers ${memberText}. Latest call: ${dialUseText(use)}`;
     const classes = [ending === data.currentClass ? "current-class" : "", ending === data.bestClass ? "best-class" : "", value === data.currentValue ? "exact" : "", dialSessionClass(use)].filter(Boolean).join(" ");
-    return `<div class="dial-cell ${classes}" title="${esc(title)}"><b>${value}</b><small class="dial-members">${esc(memberText)}</small><small class="dial-use ${dialSessionClass(use)}">${dialUseText(use)}</small></div>`;
+    return "<div class=\"dial-cell " + classes + "\" title=\"" + esc(title) + "\"><small class=\"dial-column-order\" title=\"Recency rank: " + rankByEnding.get(value) + " of 10\">" + rankByEnding.get(value) + "</small><b>" + value + "</b><div class=\"dial-members\">" + memberCells + "</div></div>";
   }).join("");
 }
 
@@ -1772,7 +2967,7 @@ function animateDialRow(position, direction) {
   const paint = () => {
     if (strip.dataset.classMode === "1") {
       const game = currentGame();
-      if (game) strip.innerHTML = dialClassCellsHTML(getDialStats(game, position), state.dialRotations[key]);
+      if (game) strip.innerHTML = dialClassCellsHTML(getDialStats(game, position), state.dialRotations[key], position);
     } else {
       paintDialStrip(strip);
     }
@@ -1820,7 +3015,7 @@ function drawWheel(game) {
       const shiftIndex = data.currentClass == null ? 0 : data.currentClass;
       autoRotation = shiftIndex * 36;
       if (!hasRotation) state.dialRotations[key] = autoRotation;
-      strip = `<div class="dial-strip dial-class-strip" data-position="${position}" data-length="10" data-class-mode="1" data-auto="${autoRotation}">${dialClassCellsHTML(data, dialRotationFor(position))}</div>`;
+      strip = `<div class="dial-strip dial-class-strip" data-position="${position}" data-length="10" data-class-mode="1" data-auto="${autoRotation}">${dialClassCellsHTML(data, dialRotationFor(position), position)}</div>`;
     } else {
       const pool = position < game.config.count
         ? Array.from({ length: game.config.max - game.config.min + 1 }, (_, index) => game.config.min + index)
@@ -1835,15 +3030,22 @@ function drawWheel(game) {
       autoRotation = autoShift * 36;
       if (!hasRotation) state.dialRotations[key] = autoRotation;
       const shiftIndex = dialShift(length, dialRotationFor(position));
+      const rankValues = pool.filter(value => value != null);
+      const rankByValue = dialColumnRecencyRanks(
+        rankValues,
+        value => data.lastUseValue?.get(value),
+        data.currentValue
+      );
       const cells = Array.from({ length }, (_, index) => {
         const cellCoordinate = (index + shiftIndex) % length;
         const value = pool[cellCoordinate];
         const use = data.lastUseValue?.get(value);
         const isExact = cellCoordinate === coordinate && value === data.currentValue;
-        const classes = [isExact ? "exact" : "", dialSessionClass(use)].filter(Boolean).join(" ");
+        const classes = [isExact ? "exact" : "", use?.date ? "used-number" : "unused-number", dialSessionClass(use)].filter(Boolean).join(" ");
         const shown = value == null ? "—" : game.config.max <= 9 ? String(value) : pad2(value);
         const cellRole = isExact ? "Single alignment value" : "Mate";
-        return '<div class="dial-cell ' + classes + '" data-coordinate="' + cellCoordinate + '" title="' + cellRole + ' · ' + esc(dialUseText(use)) + '"><b>' + shown + '</b><small class="dial-use ' + dialSessionClass(use) + '">' + dialUseText(use, true) + '</small></div>';
+        const recencyRank = value == null ? "" : rankByValue.get(value);
+        return '<div class="dial-cell ' + classes + '" data-coordinate="' + cellCoordinate + '" title="' + cellRole + ' · recency rank ' + (recencyRank || "—") + ' of 10 · ' + esc(dialUseText(use)) + '"><small class="dial-column-order">' + (recencyRank || "—") + '</small><b>' + shown + '</b><small class="dial-use ' + dialSessionClass(use) + '">' + dialDaysAgoText(use) + '</small>' + (isExact ? '<small class="dial-hit-label">HIT</small>' : '') + '</div>';
       }).join("");
       strip = `<div class="dial-strip dial-scroll-strip" data-position="${position}" data-length="${length}" data-scroll-padding="${scrollPadding}" style="--dial-scroll-padding:${scrollPadding * 36}px" data-auto="${autoRotation}">${cells}</div>`;
     }
@@ -1857,8 +3059,8 @@ function drawWheel(game) {
   const sharedScrollWidth = (classMode ? 10 : game.config.max - game.config.min + 1) * 36;
   const sharedScrollbar = classMode ? "" : `<div class="dial-shared-scroll-wrap"><div class="dial-strip-label dial-shared-scroll-label" aria-hidden="true"></div><div id="dialSharedScrollbar" class="dial-shared-scrollbar" role="region" aria-label="Shared horizontal scrollbar for all dial rows" tabindex="0"><div class="dial-shared-scrollbar-spacer" style="width:${sharedScrollWidth}px"></div></div></div>`;
   const dialNote = classMode
-    ? "Each row has ten base columns, 0–9. A column groups every main number (and special-ball value, where present) ending in that digit. Dates show the latest call in that ending group. Shift rows independently."
-    : "One alignment only: the outlined number in each position row is its aligned value. Every other column contains mate numbers, not another alignment. Each main-number position repeats the full-column played status; the extra ball row is excluded from the check. Use the single scrollbar below to move all rows together.";
+    ? "Each row has ten base columns, 0–9. A column groups every main number (and special-ball value, where present) ending in that digit. Dates and gaps use this selected session only. Column labels rank recency: 1 is most recent/current and 10 is oldest. Shift rows independently."
+    : "One alignment only: the outlined number in each position row is its aligned value. Every other column contains mate numbers, not another alignment. Column labels rank recency: 1 is most recent/current and 10 is oldest. Ages and gaps use this selected session only. Each main-number position repeats the full-column played status; the extra ball row is excluded from the check. Use the single scrollbar below to move all rows together.";
   host.innerHTML = '<p class="summary-line">' + dialNote + '</p>' + statusLegend + rows + sharedScrollbar;
   if (!classMode) attachDialMainRowScrollSync(game);
   if (!classMode) updateDialColumnStatuses();
@@ -1867,12 +3069,13 @@ function drawWheel(game) {
 function dialColumnHistoryStatus(game, column) {
   const config = game.config;
   const key = comboKey(column);
+  const { session, priorDraws } = selectedSessionContext(game);
   let latest = null;
   const fullRange = config.key === "allornothing"
     ? Array.from({ length: config.max - config.min + 1 }, (_, index) => config.min + index)
     : null;
 
-  game.draws.forEach((draw, index) => {
+  priorDraws.forEach((draw, index) => {
     if (!draw.numbers || draw.numbers.length !== config.count) return;
     let type = "";
     if (config.key === "pick3" || config.key === "daily4") {
@@ -1889,14 +3092,19 @@ function dialColumnHistoryStatus(game, column) {
       type = "played";
     }
     if (!type) return;
-    const sequence = Number(draw.sequence ?? index);
-    if (!latest || sequence > latest.sequence) latest = { type, date: draw.date, session: draw.originalSession, sequence };
+    const sequence = index + 1;
+    if (!latest || sequence > latest.sequence) {
+      latest = { type, date: draw.date, session, sequence };
+    }
   });
 
-  if (!latest) return { type: "fresh", label: "FRESH", title: "Fresh: this complete column has not appeared in the loaded draw history." };
-  // Always expose the full latest catch date and source session on every dial view.
+  const sessionName = sessionLabel({ originalSession: session });
+  if (!latest) return {
+    type: "fresh",
+    label: "FRESH · " + sessionName,
+    title: "Fresh: this complete column has not appeared in prior " + sessionName + " drawings. The selected result is held out."
+  };
   const shortDate = latest.date || "";
-  const matchedSession = latest.session ? sessionLabel({ originalSession: latest.session }) : "Draw";
   const names = {
     straight: "STR",
     boxed: "BOX",
@@ -1906,10 +3114,11 @@ function dialColumnHistoryStatus(game, column) {
   };
   return {
     type: latest.type,
-    label: names[latest.type] + (shortDate ? " · " + shortDate : "") + (matchedSession ? " · " + matchedSession : ""),
-    title: names[latest.type] + " · last played " + latest.date + (matchedSession ? " · " + matchedSession : "") + " · one complete main-number column; order rules applied for this game.",
+    label: names[latest.type] + (shortDate ? " · " + shortDate : "") + " · " + sessionName,
+    title: names[latest.type] + " · last played " + latest.date + " · " + sessionName +
+      " · prior selected-session history only; selected result held out.",
     date: latest.date,
-    session: latest.session,
+    session,
   };
 }
 
@@ -2633,7 +3842,8 @@ function latestFullComboMatch(game, numbers) {
   if (!numbers || numbers.length !== game.config.count) return null;
   const key = comboKey(numbers);
   let latest = null;
-  for (const draw of game.draws) {
+  const { priorDraws } = selectedSessionContext(game);
+  for (const draw of priorDraws) {
     if (!draw.numbers || draw.numbers.length !== game.config.count) continue;
     if (comboKey(draw.numbers) !== key) continue;
     latest = {
@@ -2683,6 +3893,20 @@ function repeatExclusions(game) {
   return excluded;
 }
 
+function selectedSessionRepeatExclusions(game) {
+  if (allowsRepeatedMainNumbers(game.config)) {
+    const selected = selectedDraw(game);
+    return new Set(selected ? [playableComboIdentity(game, selected.numbers)] : []);
+  }
+  const excluded = new Set();
+  const { priorDraws } = selectedSessionContext(game);
+  for (const draw of priorDraws) {
+    if (draw.numbers.length !== game.config.count || new Set(draw.numbers).size !== draw.numbers.length) continue;
+    for (const key of mateColumnComboKeys(game, draw.numbers)) excluded.add(key);
+  }
+  return excluded;
+}
+
 function repeatPolicyNote(game) {
   const specialNote = game.config.special ? " Special balls are not part of the check." : "";
   if (allowsRepeatedMainNumbers(game.config)) {
@@ -2692,6 +3916,13 @@ function repeatPolicyNote(game) {
     return "Do Not Replay includes each historical actual, every mate column, and the complement of each complete 12-number column." + specialNote;
   }
   return "Do Not Replay includes each historical actual and every mate column, regardless of number order." + specialNote;
+}
+
+function isNewPlayableCandidate(game, numbers, excludedCombos) {
+  return Boolean(numbers)
+    && numbers.length === game.config.count
+    && (allowsRepeatedMainNumbers(game.config) || new Set(numbers).size === numbers.length)
+    && !excludedCombos.has(playableComboIdentity(game, numbers));
 }
 
 function isNewAssumption(game, numbers, excludedCombos) {
@@ -2917,7 +4148,7 @@ function renderTemplates(game) {
     '<div class="toolbar"><button class="button" data-action="template-prev-page" ' + (page <= 0 ? "disabled" : "") + '>Previous templates</button>',
     '<span class="muted">Page ' + (page + 1) + ' of ' + totalPages + '</span>',
     '<button class="button" data-action="template-next-page" ' + ((page + 1) * pageSize >= filtered.length ? "disabled" : "") + '>More templates</button></div>',
-    '<div class="grid-scroll"><table class="coordinate-table"><thead><tr><th>Dial column</th><th>Created by</th><th>Main-number combo</th><th>History matches</th><th>Match type</th><th>First hit</th><th>Last hit</th></tr></thead>',
+    '<div class="grid-scroll"><table class="coordinate-table"><thead><tr><th>Dial column</th><th>Created by</th><th>Main-number combo</th><th>History matches</th><th>Match type</th><th>First hit</th><th>Last Seen</th></tr></thead>',
     '<tbody>' + (rows || '<tr><td colspan="7" class="empty">' + esc(emptyText) + '</td></tr>') + '</tbody></table></div>',
   ].join("");
 }
@@ -2971,22 +4202,23 @@ function refreshVisible() {
   else renderFeature();
 }
 
-gameTabs.addEventListener("click", event => {
-  const button = event.target.closest("[data-game]");
-  if (!button || !state.games.has(button.dataset.game)) return;
+function selectDashboardGame(gameKey) {
+  if (!state.games.has(gameKey)) return;
   for (const id of Object.values(state.dialAnimations)) cancelAnimationFrame(id);
   for (const id of Object.values(state.orderAnimations)) cancelAnimationFrame(id);
   state.dialAnimations = {};
   state.orderAnimations = {};
-  state.gameKey = button.dataset.game;
-  state.historyStudy.offset = 0;
-  state.historyStudy.subset = null;
+  state.gameKey = gameKey;
   state.selectedIndex = Math.max(0, currentGame().draws.length - 1);
+  state.diyLibraryPatternModels.clear();
+  state.diyLibraryFilteredPages.clear();
   state.queueMode = state.gameKey === "pick3" || state.gameKey === "daily4" ? "position" : "ending";
   state.sumFilter = "All";
   state.sumSearch = "";
-  if (state.feature === "sumFamily" && !currentGame().derived.sumFamily) state.feature = "queues";
-  if (state.feature === "special" && !currentGame().config.special) state.feature = "queues";
+  state.sumOrderPages.set(gameKey, 0);
+  if (state.feature === "sumFamily" && !currentGame().derived.sumFamily) state.feature = "dial";
+  if (["sumSliding", "sumOrder", "sumGap", "sumAssumption"].includes(state.feature) && !["pick3", "daily4"].includes(gameKey)) state.feature = "dial";
+  if (state.feature === "special" && !currentGame().config.special) state.feature = "dial";
   state.historyPage = 0;
   state.orderModel = null;
   state.alignmentIndex = 0n;
@@ -2996,6 +4228,12 @@ gameTabs.addEventListener("click", event => {
   state.orderSlideKey = null;
   state.orderAlignActual = true;
   render();
+}
+
+gameTabs.addEventListener("click", event => {
+  const button = event.target.closest("[data-game]");
+  if (!button || !state.games.has(button.dataset.game)) return;
+  selectDashboardGame(button.dataset.game);
 });
 
 featureTabs.addEventListener("click", event => {
@@ -3006,24 +4244,204 @@ featureTabs.addEventListener("click", event => {
   renderFeature();
 });
 
+
+function decorateSortableTableHeaders(root=featureContent) {
+  root.querySelectorAll("table thead th").forEach(header=>{
+    if(header.querySelector("button,a,input,select")) return;
+    const label=(header.textContent||"").trim();
+    if(!label) return;
+    const button=document.createElement("button");
+    button.type="button";
+    button.className="table-sort";
+    button.dataset.tableSort="1";
+    button.textContent=label;
+    button.setAttribute("aria-label","Sort by "+label);
+    header.replaceChildren(button);
+    header.setAttribute("scope","col");
+  });
+}
+
+const sortableHeaderObserver = new MutationObserver(()=>{
+  decorateSortableTableHeaders();
+});
+sortableHeaderObserver.observe(featureContent,{childList:true,subtree:true});
+decorateSortableTableHeaders();
+
+function sortDashboardTableByHeader(header) {
+  const table=header.closest("table");
+  const body=table?.tBodies?.[0];
+  if(!table||!body||!header.closest("thead")) return false;
+  const column=header.cellIndex;
+  if(column<0||!header.textContent.trim()) return false;
+  const headers=Array.from(table.querySelectorAll("thead th"));
+  const direction=table.dataset.sortColumn===String(column)&&table.dataset.sortDirection==="asc"?"desc":"asc";
+  const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
+  const rows=Array.from(body.rows).filter(row=>!row.querySelector(".empty"));
+  const emptyRows=Array.from(body.rows).filter(row=>row.querySelector(".empty"));
+  const values=rows.map((row,index)=>{
+    const cell=row.cells[column];
+    const raw=(cell?.dataset.sortValue??cell?.textContent??"").replace(/\s+/g," ").trim();
+    if(!raw||["—","-","n/a","never"].includes(raw.toLowerCase())) return {row,index,kind:"empty",value:null};
+    const dateMatch=raw.match(/^(\d{4}-\d{2}-\d{2})(?:\b|$)/);
+    if(dateMatch) return {row,index,kind:"date",value:Date.parse(dateMatch[1]+"T00:00:00Z")||0};
+    const numeric=raw.replace(/,/g,"").match(/^[-+]?(?:\d+\.?\d*|\.\d+)\s*%?$/);
+    if(numeric) return {row,index,kind:"number",value:Number(numeric[0].replace("%","").trim())};
+    return {row,index,kind:"text",value:raw};
+  });
+  const nonEmpty=values.filter(item=>item.kind!=="empty");
+  const kind=nonEmpty.every(item=>item.kind==="number")?"number":
+    nonEmpty.every(item=>item.kind==="date")?"date":"text";
+  values.sort((a,b)=>{
+    if(a.kind==="empty"||b.kind==="empty") return a.kind==="empty"?(b.kind==="empty"?a.index-b.index:1):-1;
+    let result=0;
+    if(kind==="number"&&a.kind==="number"&&b.kind==="number") result=a.value-b.value;
+    else if(kind==="date"&&a.kind==="date"&&b.kind==="date") result=a.value-b.value;
+    else result=collator.compare(String(a.value),String(b.value));
+    return result===0?a.index-b.index:(direction==="asc"?result:-result);
+  });
+  // Move complete rows as units so cells, links, badges and controls stay together.
+  const fragment=document.createDocumentFragment();
+  values.forEach(item=>fragment.appendChild(item.row));
+  emptyRows.forEach(row=>fragment.appendChild(row));
+  body.replaceChildren(fragment);
+
+  // Re-number rank/index columns after sorting without changing original sequence fields.
+  const firstHeader=(headers[0]?.textContent||"").trim();
+  if(/^(?:#|rank|# in group)$/i.test(firstHeader)) {
+    Array.from(body.rows).filter(row=>!row.querySelector(".empty")).forEach((row,index)=>{
+      if(row.cells[0]) row.cells[0].textContent=(index+1).toLocaleString();
+    });
+  }
+  headers.forEach(cell=>cell.removeAttribute("aria-sort"));
+  header.setAttribute("aria-sort",direction==="asc"?"ascending":"descending");
+  table.dataset.sortColumn=String(column);
+  table.dataset.sortDirection=direction;
+  let caption=table.querySelector("caption.table-sort-status");
+  if(!caption) {
+    caption=document.createElement("caption");
+    caption.className="table-sort-status";
+    table.insertBefore(caption,table.firstChild);
+  }
+  caption.textContent="Sorted by "+header.textContent.trim()+" · "+(direction==="asc"?"ascending":"descending");
+  return true;
+}
+
 featureContent.addEventListener("click", event => {
-  const studyPage = event.target.closest("[data-study-page]");
-  if (studyPage) {
-    state.historyStudy.offset = Math.max(0, state.historyStudy.offset + Number(studyPage.dataset.studyPage) * 100);
-    renderHistoryStudy();
+  const diyGlobalSortHeader = event.target.closest("th[data-diy-library-global-sort]");
+  if (diyGlobalSortHeader) {
+    const key = currentGame().config.key;
+    const group = state.diyLibraryGroups.get(key) ?? 0;
+    const pageKey = key + ":" + group;
+    state.diyLibrarySorts.set(pageKey, (state.diyLibrarySorts.get(pageKey) || "desc") === "desc" ? "asc" : "desc");
+    state.diyLibraryPages.set(pageKey, 0);
+    renderDIYSlidingDial();
     return;
   }
-  const studySubset = event.target.closest("[data-study-subset]");
-  if (studySubset) {
-    state.historyStudy.subset = studySubset.dataset.studySubset.split(",").map(Number);
-    state.historyStudy.offset = 0;
-    renderHistoryStudy();
+  const sortControl=event.target.closest("button[data-table-sort]");
+  if(sortControl) {
+    if(sortDashboardTableByHeader(sortControl.closest("th"))) return;
+  }
+  const clickedTableHeader=event.target.closest("th");
+  if(clickedTableHeader && !event.target.closest("button,a,input,[data-family-sort],[data-template-sort]")) {
+    if(sortDashboardTableByHeader(clickedTableHeader)) return;
+  }
+  const libraryGroup = event.target.closest("[data-diy-library-group]");
+  if (libraryGroup) {
+    const key = currentGame().config.key;
+    state.diyLibraryGroups.set(key, Number(libraryGroup.dataset.diyLibraryGroup));
+    state.diyLibraryPages.set(key + ":" + libraryGroup.dataset.diyLibraryGroup, 0);
+    renderDIYSlidingDial();
     return;
   }
-  if (event.target.closest("[data-study-back]")) {
-    state.historyStudy.subset = null;
-    state.historyStudy.offset = 0;
-    renderHistoryStudy();
+  const endingDigitFilter = event.target.closest("[data-diy-library-ending-digit]");
+  if (endingDigitFilter) {
+    const key = currentGame().config.key;
+    const group = state.diyLibraryGroups.get(key) ?? 0;
+    const pageKey = key + ":" + group;
+    state.diyLibraryEndingDigits.set(pageKey, Number(endingDigitFilter.dataset.diyLibraryEndingDigit));
+    renderDIYSlidingDial();
+    return;
+  }
+  const patternFilter = event.target.closest("[data-diy-pattern-filter]");
+  if (patternFilter) {
+    const key=currentGame().config.key;
+    const group=state.diyLibraryGroups.get(key)??0;
+    const pageKey=key+":"+group;
+    const settings={...(state.diyLibraryPatternFilters.get(pageKey)||{sum:true,consecutive:true,ending:true})};
+    const filter=patternFilter.dataset.diyPatternFilter;
+    if (!(filter in settings)) return;
+    settings[filter]=!settings[filter];
+    state.diyLibraryPatternFilters.set(pageKey,settings);
+    state.diyLibraryPages.set(pageKey,0);
+    renderDIYSlidingDial();
+    return;
+  }
+  const libraryView = event.target.closest("[data-diy-library-view]");
+  if (libraryView) {
+    const key = currentGame().config.key;
+    const group = state.diyLibraryGroups.get(key) ?? 0;
+    const pageKey = key + ":" + group;
+    state.diyLibraryViews.set(pageKey, libraryView.dataset.diyLibraryView);
+    state.diyLibraryPages.set(pageKey, 0);
+    renderDIYSlidingDial();
+    return;
+  }
+  const librarySort = event.target.closest("[data-diy-library-sort]");
+  if (librarySort) {
+    const key = currentGame().config.key;
+    const group = state.diyLibraryGroups.get(key) ?? 0;
+    const pageKey = key + ":" + group;
+    state.diyLibrarySorts.set(pageKey, (state.diyLibrarySorts.get(pageKey) || "desc") === "desc" ? "asc" : "desc");
+    state.diyLibraryPages.set(pageKey, 0);
+    renderDIYSlidingDial();
+    return;
+  }
+  const libraryPage = event.target.closest("[data-diy-library-page]");
+  if (libraryPage) {
+    const game = currentGame();
+    const key = game.config.key;
+    const group = state.diyLibraryGroups.get(key) ?? 0;
+    const pageKey = key + ":" + group;
+    const current = state.diyLibraryPages.get(pageKey) || 0;
+    const direction = libraryPage.dataset.diyLibraryPage === "next" ? 1 : -1;
+    state.diyLibraryPages.set(pageKey, Math.max(0, current + direction));
+    renderDIYSlidingDial();
+    return;
+  }
+  const libraryLoad = event.target.closest("[data-diy-library-load]");
+  if (libraryLoad) {
+    const game = currentGame();
+    const key = game.config.key;
+    const values = libraryLoad.dataset.diyLibraryKind === "digits"
+      ? [...libraryLoad.dataset.diyLibraryCombo].map(Number)
+      : libraryLoad.dataset.diyLibraryCombo.split(",").map(Number);
+    if (values.length !== game.config.count || values.some(value => !Number.isInteger(value) || value < game.config.min || value > game.config.max)) return;
+    if (!allowsRepeatedMainNumbers(game.config) && new Set(values).size !== game.config.count) return;
+    state.diySeedValues.set(key, values.map(String));
+    state.diyAppliedSeeds.set(key, values.slice());
+    state.diyOffsets.set(key, 0);
+    state.diyErrors.delete(key);
+    renderDIYSlidingDial();
+    return;
+  }
+  const popupClose = event.target.closest("[data-sum-popup-close]");
+  if (popupClose) { document.getElementById("sumGroupPopup")?.remove(); return; }
+  if (event.target.classList?.contains("sum-group-backdrop")) { event.target.remove(); return; }
+  const sumGroupTrigger = event.target.closest("[data-sum-group]");
+  if (sumGroupTrigger) {
+    openNormalizedSumPopup(Number(sumGroupTrigger.dataset.sumGroup), sumGroupTrigger.dataset.sumSession || "draw");
+    return;
+  }
+  const sumSlideButton = event.target.closest("[data-sum-session][data-sum-move]");
+  if (sumSlideButton) {
+    const session = sumSlideButton.dataset.sumSession;
+    const track = featureContent.querySelector(`[data-sum-track="${session}"]`);
+    if (!track) return;
+    const move = sumSlideButton.dataset.sumMove;
+    const step = Math.max(120, Math.round(track.clientWidth * 0.72));
+    if (move === "first") track.scrollTo({ left: 0, behavior: "smooth" });
+    else if (move === "last") track.scrollTo({ left: track.scrollWidth, behavior: "smooth" });
+    else track.scrollBy({ left: move === "right" ? step : -step, behavior: "smooth" });
     return;
   }
   const slideModeButton = event.target.closest("[data-slide-mode]");
@@ -3229,7 +4647,7 @@ featureContent.addEventListener("click", event => {
   if (action === "playable-use-seed") {
     const key = game.config.key;
     const index = Number(event.target.closest("[data-playable-seed]")?.dataset.playableSeed);
-    const candidates = makePlayableCandidates(game, repeatExclusions(game), 12);
+    const candidates = makePlayableCandidates(game, selectedSessionRepeatExclusions(game), 12);
     const numbers = candidates[index];
     if (!numbers) return;
     state.diySeedValues.set(key, numbers.map(String));
@@ -3251,6 +4669,13 @@ featureContent.addEventListener("click", event => {
     const current = state.doNotReplayPages.get(key) || 0;
     state.doNotReplayPages.set(key, Math.max(0, current + (action === "dnr-next-page" ? 1 : -1)));
     renderPlayableAssumptions();
+    return;
+  }
+  if (action === "sum-order-newer" || action === "sum-order-older") {
+    const key = game.config.key;
+    const page = state.sumOrderPages.get(key) || 0;
+    state.sumOrderPages.set(key, Math.max(0, page + (action === "sum-order-older" ? 1 : -1)));
+    renderSumByOrder();
     return;
   }
   if (action === "received-newer" || action === "received-older" || action === "received-latest" || action === "received-oldest") {
@@ -3320,8 +4745,28 @@ featureContent.addEventListener("click", event => {
   }
 });
 
+
+featureContent.addEventListener("keydown", event => {
+  const trigger = event.target.closest("[data-sum-group]");
+  if (trigger && (event.key === "Enter" || event.key === " ")) {
+    event.preventDefault();
+    openNormalizedSumPopup(Number(trigger.dataset.sumGroup), trigger.dataset.sumSession || "draw");
+    return;
+  }
+  if (event.key === "Escape") document.getElementById("sumGroupPopup")?.remove();
+});
+
 featureContent.addEventListener("input", event => {
-  if (event.target.matches("[data-diy-seed]")) {
+  if (event.target.id === "diyLibrarySearch") {
+    const key = currentGame().config.key;
+    const cursor = event.target.selectionStart;
+    state.diyLibrarySearches.set(key, event.target.value.replace(/[^0-9]/g,""));
+    state.diyLibraryPages.set(key,0);
+    renderDIYSlidingDial();
+    const replacement = document.getElementById("diyLibrarySearch");
+    replacement?.focus();
+    if(replacement && cursor!=null) replacement.setSelectionRange(cursor,cursor);
+  } else if (event.target.matches("[data-diy-seed]")) {
     const key = currentGame().config.key;
     const values = (state.diySeedValues.get(key) || Array(currentGame().config.count).fill("")).slice();
     values[Number(event.target.dataset.diySeed)] = event.target.value.replace(/[^0-9]/g, "").slice(0, String(currentGame().config.max).length);
@@ -3368,30 +4813,7 @@ featureContent.addEventListener("input", event => {
 });
 
 featureContent.addEventListener("change", event => {
-  if (event.target.id === "historyStudyScope") {
-    state.historyStudy.scope = event.target.value;
-    state.historyStudy.subset = null;
-    state.historyStudy.offset = 0;
-    renderHistoryStudy();
-  } else if (event.target.id === "historyStudyDirection") {
-    state.historyStudy.direction = event.target.value;
-    state.historyStudy.subset = null;
-    state.historyStudy.offset = 0;
-    renderHistoryStudy();
-  } else if (event.target.matches("[data-study-check]")) {
-    const game = currentGame(), anchor = selectedDraw(game), box = event.target;
-    const draw = game.draws.find(item => item.date === box.dataset.studyDate
-      && (item.originalSession || "draw") === box.dataset.studySession);
-    const reviewScope = state.historyStudy.subset
-      ? state.historyStudy.scope+":"+state.historyStudy.subset.join(",")
-      : state.historyStudy.scope;
-    const saved = draw && historyStudySaveCheck(game, anchor, reviewScope, draw, box.checked);
-    const status = featureContent.querySelector(".study-footnote");
-    if (status) status.textContent = saved
-      ? "Review status saved on this device."
-      : "Could not save review status in local storage.";
-    if (!saved) box.checked = !box.checked;
-  } else if (event.target.id === "queueMode") { state.queueMode = event.target.value; renderQueueContent(); }
+  if (event.target.id === "queueMode") { state.queueMode = event.target.value; renderQueueContent(); }
   else if (event.target.id === "sumFilter") { state.sumFilter = event.target.value; renderSumFamily(); }
   else if (event.target.id === "assumptionMode") { state.assumptionMode = event.target.value; renderAssumptions(); }
 });

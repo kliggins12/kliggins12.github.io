@@ -6,32 +6,42 @@
   <meta name="theme-color" content="#f3f7f5">
   <meta name="google-adsense-account" content="ca-pub-7028777519947527">
   <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-7028777519947527" crossorigin="anonymous"></script>
-  <title>ComboPiece — Texas Lottery Analysis</title>
-  <link rel="stylesheet" href="dashboard.css?v=history-study-1">
+  <title>ComboPiece — Sliding Dial + Number Grid</title>
+  <link rel="stylesheet" href="dashboard.css?v=historical-combo-screen-v13-20261212">
 </head>
 <body>
   <header class="app-header">
     <div>
       <p class="eyebrow">Texas lottery history</p>
-      <h1>Combo Piece</h1>
-      <p class="subtitle">One alignment per position. Every other column is a mate.</p>
+      <h1>ComboPiece</h1>
+      <p class="subtitle">Sliding Dial and actual-number grids in one workspace. Ordered actuals only; boxed results excluded.</p>
       <p class="texas-message">For Texas players — explore Texas Lottery draw history and number-position patterns.</p>
-      <p><a href="normalized-combinations/">Open Normalized Combinations — clickable Pick 3 and Daily 4 grids</a></p>
       <nav id="gameTabs" class="tab-strip game-tabs" aria-label="Lottery games"></nav>
     </div>
     <div class="header-side">
-      <button id="fetchDataButton" class="button primary fetch-button" type="button">Data Snapshot</button>
-      <p class="fetch-instruction">Official Texas Lottery data is refreshed automatically by GitHub. Reload this page after the latest data snapshot is published.</p>
+      <button id="fetchCsvs" class="button primary fetch-button" type="button">Refresh</button>
       <div id="loadStatus" class="status" role="status" aria-live="polite">Loading local draw history…</div>
     </div>
   </header>
-
-  <main>
-    <section id="gameHeading" class="game-heading"></section>
-    <nav id="featureTabs" class="tab-strip feature-tabs" aria-label="Dashboard views"></nav>
-    <section id="featureContent" class="feature-content" aria-live="polite"></section>
+  <main class="combined-workspace">
+    <section class="combo-pane" aria-label="ComboPiece analysis">
+      <section id="gameHeading" class="game-heading"></section>
+      <section class="seed-library-links" aria-label="Seed libraries">
+        <p class="eyebrow">Seed libraries</p>
+        <nav class="tab-strip" aria-label="Seed library data files">
+          <a class="button" href="seed-library/?game=pick3">Pick 3 Seed Library</a>
+          <a class="button" href="seed-library/?game=daily4">Daily 4 Seed Library</a>
+          <a class="button" href="normalized-combinations/">Normalized Combinations</a>
+        </nav>
+      </section>
+      <nav id="featureTabs" class="tab-strip feature-tabs" aria-label="Dashboard views"></nav>
+      <section id="featureContent" class="feature-content" aria-live="polite"></section>
+    </section>
+    <section class="number-grid-pane" aria-label="Actual number grids">
+      <div class="number-grid-heading"><strong>Number Grid</strong></div>
+      <iframe id="numberGridFrame" title="Actual number grids" src="./number-grid/index.html?v=fresh-coverage-v3-20261212" loading="eager"></iframe>
+    </section>
   </main>
-
-  <script src="dashboard.js?v=history-study-1"></script>
+  <script src="dashboard.js?v=historical-combo-screen-v13-20261212"></script>
 </body>
 </html>

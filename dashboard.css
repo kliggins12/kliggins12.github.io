@@ -23,8 +23,6 @@
 
 * { box-sizing: border-box; }
 body {
-  position: relative;
-  isolation: isolate;
   display: flex;
   flex-direction: column;
   margin: 0;
@@ -34,23 +32,6 @@ body {
   color: var(--ink);
   font: 15px/1.5 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
-body::before {
-  position: fixed;
-  z-index: -1;
-  top: 50%;
-  left: 50%;
-  width: min(62vw, 700px);
-  height: min(78vh, 760px);
-  min-width: 300px;
-  min-height: 360px;
-  transform: translate(-50%, -50%);
-  background: rgb(40 123 102 / 5%);
-  clip-path: polygon(20% 0, 48% 0, 48% 28%, 65% 28%, 72% 43%, 69% 58%, 64% 72%, 56% 85%, 48% 100%, 39% 93%, 31% 84%, 24% 74%, 17% 62%, 11% 49%, 4% 36%, 20% 36%);
-  content: "";
-  pointer-events: none;
-}
-.app-header, main { position: relative; z-index: 1; }
-.texas-message { margin: .35rem 0 0; color: var(--accent-dark); font-size: .9rem; font-weight: 700; }
 button, input, select { font: inherit; }
 button, select, input { color: var(--ink); }
 button:focus-visible, input:focus-visible, select:focus-visible {
@@ -234,7 +215,7 @@ tbody tr.clickable:hover { background: #f1f8f4; }
 .dial-class-wrap .dial-members { display: block; max-width: 100%; padding: 0 .12rem; overflow: hidden; color: var(--ink); font-size: .48rem; font-weight: 700; line-height: 1.2; text-align: center; white-space: normal; overflow-wrap: anywhere; }
 .dial-class-wrap .dial-cell.current-class .dial-members { color: #fff; }
 .dial-use { display: block; max-width: 100%; overflow: hidden; color: var(--muted); font-size: .42rem; text-overflow: ellipsis; white-space: nowrap; }
-.dial-class-wrap .dial-use { font-size: .56rem; }
+.dial-class-wrap .dial-use { font-size: .48rem; letter-spacing: -.025em; }
 .dial-use.session-morning { color: var(--session-morning); }
 .dial-use.session-day { color: var(--session-day); }
 .dial-use.session-evening { color: var(--session-evening); }
@@ -554,13 +535,13 @@ tbody tr.clickable:hover { background: #f1f8f4; }
 .diy-dial-row { display: flex; width: max-content; min-width: 100%; border-bottom: 1px solid var(--line); }
 .diy-dial-row:last-child { border-bottom: 0; }
 .diy-dial-row-label { position: sticky; left: 0; z-index: 2; display: flex; flex: 0 0 3.4rem; align-items: center; justify-content: center; border-right: 1px solid var(--line); background: #f4f8f6; font-weight: 800; }
-.diy-dial-track { display: grid; grid-template-columns: repeat(var(--diy-range), 42px); }
-.diy-dial-cell { display: flex; width: 42px; min-height: 52px; align-items: center; justify-content: center; padding: .25rem; border: 0; border-right: 1px solid #edf1ef; border-radius: 0; background: #fff; color: var(--ink); cursor: pointer; }
+.diy-dial-track { display: grid; grid-template-columns: repeat(var(--diy-range), 68px); }
+.diy-dial-cell { display: flex; width: 68px; min-height: 72px; align-items: center; justify-content: center; padding: .25rem; border: 0; border-right: 1px solid #edf1ef; border-radius: 0; background: #fff; color: var(--ink); cursor: pointer; }
 .diy-dial-cell:hover { background: #eef5f1; }
 .diy-dial-cell.selected { position: relative; z-index: 1; outline: 2px solid var(--accent); outline-offset: -2px; background: var(--selected); color: var(--accent-dark); }
 .diy-dial-cell { flex-direction: column; gap: .12rem; }
-.diy-dial-cell b { font-size: .92rem; font-variant-numeric: tabular-nums; }
-.diy-column-status { display: block; max-width: 100%; overflow: hidden; color: var(--muted); font-size: .48rem; line-height: 1.1; white-space: nowrap; }
+.diy-dial-cell b { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
+.diy-column-status { display: block; max-width: 100%; overflow: hidden; color: var(--muted); font-size: .62rem; line-height: 1.1; white-space: nowrap; }
 .diy-column-status.column-straight { color: #16805d; font-weight: 800; }
 .diy-column-status.column-boxed { color: #9a6a00; font-weight: 800; }
 .diy-column-status.column-fresh { color: #68727a; }
@@ -574,10 +555,51 @@ tbody tr.clickable:hover { background: #f1f8f4; }
 .diy-complement .candidate-value { display: block; margin: .15rem 0 .45rem; }
 .diy-my-combos { margin-top: .65rem; }
 .diy-my-combos .toolbar h4 { margin-right: auto; }
+.diy-combination-library { margin-top: .85rem; }
+.diy-combination-library h4 { margin: 0; }
+.diy-library-summary { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: .5rem; margin: .55rem 0 .75rem; }
+.diy-library-summary > div { min-width: 0; padding: .55rem .65rem; border: 1px solid var(--line); border-radius: 9px; background: var(--soft); }
+.diy-library-summary small { display: block; color: var(--muted); font-size: .72rem; }
+.diy-library-summary b { display: block; margin-top: .12rem; font-size: 1.05rem; font-variant-numeric: tabular-nums; }
+.diy-library-groups { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: .45rem; margin: .65rem 0; }
+.diy-library-group { display: flex; flex-direction: column; align-items: flex-start; gap: .12rem; min-width: 0; padding: .55rem; border: 1px solid var(--line); border-radius: 9px; background: var(--soft); color: var(--ink); cursor: pointer; text-align: left; }
+.diy-library-group b { font-size: 1.05rem; }
+.diy-library-group small { color: var(--muted); font-size: .68rem; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.diy-library-group.active { border: 2px solid var(--accent); background: var(--selected); color: var(--accent-dark); }
+.diy-pattern-screen { margin: .65rem 0 .8rem; padding: .65rem; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); }
+.diy-pattern-screen h5 { margin: 0 0 .2rem; font-size: .92rem; }
+.diy-pattern-screen-note { display: block; margin: .35rem 0; color: var(--muted); font-size: .78rem; line-height: 1.4; }
+.diy-pattern-screen .panel-note { margin: .35rem 0; }
+.diy-pattern-screen-controls { display: flex; flex-wrap: wrap; gap: .35rem; margin: .45rem 0; }
+.diy-pattern-screen-controls .button { padding: .3rem .5rem; font-size: .76rem; }
+.diy-pattern-screen-controls .button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.diy-aon-ending-assumption { margin: .65rem 0 .8rem; padding: .65rem; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); }
+.diy-aon-ending-assumption h5 { margin: 0 0 .2rem; font-size: .92rem; }
+.diy-aon-ending-assumption .panel-note { margin: .45rem 0; }
+.diy-aon-assumption-lead { margin: .45rem 0; padding: .5rem .6rem; border-left: 3px solid var(--accent); background: var(--panel, #fff); font-size: .86rem; }
+.diy-aon-ending-distribution { margin: .65rem 0 .8rem; padding: .65rem; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); }
+.diy-aon-ending-distribution h5 { margin: 0 0 .2rem; font-size: .92rem; }
+.diy-aon-ending-distribution .panel-note { margin: 0 0 .5rem; }
+.diy-aon-ending-digit-picks { display: flex; flex-wrap: wrap; gap: .28rem; margin: .45rem 0; }
+.diy-aon-ending-digit-picks .button { padding: .28rem .48rem; font-size: .75rem; }
+.diy-aon-ending-digit-picks .button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+.diy-aon-number-frequency { margin: .65rem 0 .8rem; padding: .65rem; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); }
+.diy-aon-number-frequency h5 { margin: 0 0 .2rem; font-size: .92rem; }
+.diy-aon-number-frequency .panel-note { margin: 0 0 .5rem; }
+.diy-aon-number-frequency-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: .35rem; }
+.diy-aon-number-frequency-item { min-width: 0; padding: .42rem; border: 1px solid var(--line); border-radius: 7px; background: var(--panel, #fff); }
+.diy-aon-number-frequency-item b { display: block; font-size: 1rem; }
+.diy-aon-number-frequency-item span { display: block; font-size: .72rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.diy-aon-number-frequency-item small { display: block; margin-top: .1rem; color: var(--muted); font-size: .62rem; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.diy-library-scroll { max-height: 440px; }
+.diy-library-combo { white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (max-width: 560px) {
   .diy-dial-row-label { flex-basis: 2.9rem; }
-  .diy-dial-track { grid-template-columns: repeat(var(--diy-range), 38px); }
-  .diy-dial-cell { width: 38px; min-height: 46px; }
+  .diy-library-summary { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .diy-aon-number-frequency-grid { grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .diy-library-groups { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .diy-dial-track { grid-template-columns: repeat(var(--diy-range), 58px); }
+  .diy-dial-cell { width: 58px; min-height: 64px; }
 }
 
 /* Sequential ending-digit queues on the assumptions page */
@@ -604,14 +626,14 @@ tbody tr.clickable:hover { background: #f1f8f4; }
 }
 
 /* Pick 3 and Daily 4: expand their ten existing digit cells across the row. */
-.dial-scroll-wrap .dial-cell { flex: 0 0 10%; width: 10%; min-width: 0; height: 112px; }
-.dial-scroll-wrap .dial-cell b { font-size: clamp(1.2rem, 2.4vw, 1.8rem); }
-.dial-scroll-wrap .dial-cell .dial-column-status { font-size: clamp(.48rem, .72vw, .62rem); }
-.dial-scroll-wrap .dial-cell .dial-use { font-size: clamp(.55rem, .78vw, .68rem); }
+.dial-scroll-wrap .dial-cell { flex: 0 0 10%; width: 10%; min-width: 0; height: 142px; padding: .35rem .12rem; gap: .18rem; }
+.dial-scroll-wrap .dial-cell b { font-size: clamp(1.55rem, 3vw, 2.25rem); line-height: 1.1; }
+.dial-scroll-wrap .dial-cell .dial-column-status { font-size: clamp(.58rem, .82vw, .72rem); line-height: 1.2; }
+.dial-scroll-wrap .dial-cell .dial-use { font-size: clamp(.65rem, .9vw, .78rem); }
 @media (max-width: 520px) {
-  .dial-scroll-wrap .dial-cell { height: 100px; padding: .18rem .06rem; }
-  .dial-scroll-wrap .dial-cell b { font-size: 1.15rem; }
-  .dial-scroll-wrap .dial-cell .dial-use { font-size: .48rem; }
+  .dial-scroll-wrap .dial-cell { height: 124px; padding: .22rem .08rem; }
+  .dial-scroll-wrap .dial-cell b { font-size: 1.5rem; }
+  .dial-scroll-wrap .dial-cell .dial-use { font-size: .58rem; }
 }
 
 
@@ -639,47 +661,367 @@ tbody tr.clickable:hover { background: #f1f8f4; }
 .assumption-catch.caught { background: var(--selected); color: var(--accent-dark); }
 .assumption-catch.missed { background: #f1f3f2; color: var(--muted); }
 
-/* History Study */
-.history-study-panel { min-width: 0; }
-.study-controls { align-items: center; }
-.study-controls label { color: var(--muted); font-size: .88rem; font-weight: 700; }
-.study-controls select { min-width: 190px; max-width: 100%; padding: .45rem .55rem; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); }
-.study-anchor { margin: .5rem 0 .7rem; padding: .7rem .8rem; border: 1px solid var(--line); border-radius: 11px; background: var(--soft); line-height: 1.65; overflow-wrap: anywhere; }
-.study-anchor > b { display: block; margin-bottom: .2rem; }
-.study-table-wrap { max-width: 100%; overflow: auto; }
-.study-table { min-width: 700px; }
-.study-table th, .study-table td { vertical-align: middle; }
-.study-table td:first-child, .study-table th:first-child { text-align: center; width: 76px; }
-.study-table input[type="checkbox"] { width: 19px; height: 19px; accent-color: var(--accent); cursor: pointer; }
-.study-actual-drawing { font-weight: 750; letter-spacing: .07em; white-space: nowrap; }
-.study-actual-sequence { min-width: 310px; white-space: normal; line-height: 1.65; }
-.study-pager { justify-content: center; }
-.study-pager span { min-width: 130px; text-align: center; color: var(--muted); font-size: .88rem; font-weight: 700; }
-.study-footnote { margin: .6rem 0 0; font-size: .78rem; }
-@media (max-width: 680px) {
-  .study-controls { align-items: stretch; }
-  .study-controls label { width: 100%; }
-  .study-controls select { flex: 1 1 100%; min-width: 0; width: 100%; }
-  .study-pager { justify-content: space-between; }
-  .study-table { min-width: 640px; }
+/* Combined ComboPiece + actual-number grids workspace */
+.combined-workspace{display:grid;grid-template-columns:minmax(0,1.18fr) minmax(360px,.82fr);gap:.65rem;flex:1;min-height:0;align-items:stretch}
+.combo-pane,.number-grid-pane{min-width:0;min-height:70vh;border:1px solid var(--line);border-radius:13px;background:var(--surface);padding:.5rem;overflow:auto}
+.number-grid-pane{display:flex;flex-direction:column;padding:.35rem;overflow:hidden}
+.number-grid-heading{display:flex;justify-content:space-between;gap:.5rem;align-items:center;padding:.35rem .45rem .5rem;font-size:.9rem}
+.number-grid-heading span{color:var(--muted);font-size:.72rem}
+.number-grid-pane iframe{width:100%;flex:1;min-height:72vh;border:0;border-radius:9px;background:#0b1220}
+@media(max-width:1000px){.combined-workspace{grid-template-columns:minmax(0,1fr) minmax(320px,.9fr)}}
+@media(max-width:760px){.combined-workspace{display:flex;flex-direction:column}.combo-pane{min-height:55vh}.number-grid-pane{min-height:75vh}.number-grid-pane iframe{min-height:72vh}}
+
+/* Combo-family display: mark the selected straight permutation. */
+.selected-row { background: rgba(60, 150, 95, 0.14); font-weight: 700; }
+
+/* All or Nothing: six compact two-number blocks with their anchored mate lists. */
+.aon-mate-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .55rem; align-items: start; }
+.aon-mate-block { min-width: 0; padding: .55rem; }
+.aon-mate-block h4 { display: flex; align-items: baseline; justify-content: space-between; gap: .4rem; margin: 0 0 .25rem; }
+.aon-mate-block .panel-note { min-height: 2.4em; margin-bottom: .35rem; }
+.aon-mate-block table { width: 100%; font-size: .76rem; }
+.aon-mate-block th, .aon-mate-block td { padding: .28rem .32rem; }
+.aon-mate-block td:nth-child(3), .aon-mate-block th:nth-child(3) { text-align: center; }
+@media (max-width: 900px) { .aon-mate-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .aon-mate-grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* Ending-digit dial blocks: every used number is its own visible sub-cell. */
+.dial-class-wrap .dial-cell {
+  min-height: 104px;
+  height: auto;
+  justify-content: flex-start;
+  gap: .18rem;
+  padding: .3rem .08rem;
+}
+.dial-class-wrap .dial-members {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  flex-wrap: nowrap;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: .1rem;
+  width: 100%;
+  min-width: 0;
+  min-height: 1.35rem;
+  max-height: none;
+  overflow: visible;
+  padding: .08rem .02rem;
+  font-size: clamp(.5rem, .7vw, .64rem);
+  line-height: 1.1;
+}
+.dial-class-wrap .dial-member-cell {
+  display: flex;
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 1.2rem;
+  align-items: center;
+  justify-content: center;
+  padding: .1rem .04rem;
+  border: 1px solid var(--line);
+  border-radius: .22rem;
+  background: rgb(255 255 255 / 88%);
+  color: var(--ink);
+  font-size: clamp(.5rem, .7vw, .64rem);
+  font-weight: 750;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.dial-class-wrap .dial-member-empty {
+  display: block;
+  padding: .15rem 0;
+  color: var(--muted);
+  font-size: .58rem;
+  font-weight: 500;
+}
+.dial-class-wrap .dial-cell.current-class .dial-member-cell {
+  border-color: rgb(255 255 255 / 70%);
+  background: #fff;
+  color: var(--accent-dark);
+}
+@media (max-width: 520px) {
+  .dial-class-wrap .dial-cell { min-height: 96px; padding: .22rem .04rem; }
+  .dial-class-wrap .dial-members { gap: .08rem; }
+  .dial-class-wrap .dial-member-cell { width: 100%; min-width: 0; min-height: 1.1rem; padding: .06rem .02rem; font-size: .48rem; }
 }
 
-[executed on device: antix1 (ef7e2223-2725-442a-a0c4-83f51b1f202e)]
-
-
-/* Combo occurrence gap study */
-.study-gap-metrics { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:.55rem; margin:.65rem 0 .85rem; }
-.study-gap-metrics > div { display:flex; flex-direction:column; gap:.12rem; padding:.65rem .75rem; border:1px solid var(--line); border-radius:10px; background:var(--soft); }
-.study-gap-metrics b { font-size:1.25rem; font-variant-numeric:tabular-nums; }
-.study-gap-metrics small { color:var(--muted); font-size:.76rem; }
-.study-gap-distribution { margin:.8rem 0 1rem; }
-.study-gap-distribution h4 { margin:.25rem 0; }
-.study-gap-distribution table { min-width:470px; }
-.study-gap-distribution td:first-child { font-weight:750; font-variant-numeric:tabular-nums; }
-.study-anchor-mark { display:inline-block; margin-left:.25rem; padding:.08rem .3rem; border-radius:4px; background:var(--selected); color:var(--accent-dark); font-size:.62rem; font-weight:800; letter-spacing:.04em; vertical-align:middle; }
-@media (max-width:520px) {
-  .study-gap-metrics { gap:.3rem; }
-  .study-gap-metrics > div { padding:.5rem; }
-  .study-gap-metrics b { font-size:1.05rem; }
-  .study-gap-metrics small { font-size:.68rem; }
+/* Use one consistent color for used-number highlights in 0–9 ending blocks. */
+.dial-class-legend .swatch-used { background: var(--accent); }
+.dial-class-wrap .dial-cell.session-morning,
+.dial-class-wrap .dial-cell.session-day,
+.dial-class-wrap .dial-cell.session-evening,
+.dial-class-wrap .dial-cell.session-night,
+.dial-class-wrap .dial-cell.session-draw {
+  background: var(--soft);
+  color: var(--ink);
 }
+.dial-class-wrap .dial-cell.current-class {
+  background: var(--soft);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.dial-class-wrap .dial-cell.current-class b,
+.dial-class-wrap .dial-cell.current-class small {
+  color: var(--ink);
+}
+.dial-class-wrap .dial-cell.best-class:not(.current-class) {
+  background: var(--soft);
+}
+.dial-class-wrap .dial-member-cell,
+.dial-class-wrap .dial-cell.current-class .dial-member-cell {
+  border: 1px solid var(--accent);
+  background: var(--selected);
+  color: var(--accent-dark);
+}
+.dial-class-wrap .dial-use.session-morning,
+.dial-class-wrap .dial-use.session-day,
+.dial-class-wrap .dial-use.session-evening,
+.dial-class-wrap .dial-use.session-night,
+.dial-class-wrap .dial-use.session-draw {
+  color: var(--muted);
+}
+.dial-class-legend { color: var(--muted); }
+
+/* Pick 3 and Daily 4: use one highlight for numbers present in draw history. */
+.dial-scroll-wrap .dial-cell.session-morning,
+.dial-scroll-wrap .dial-cell.session-day,
+.dial-scroll-wrap .dial-cell.session-evening,
+.dial-scroll-wrap .dial-cell.session-night,
+.dial-scroll-wrap .dial-cell.session-draw {
+  background: var(--soft);
+  color: var(--ink);
+}
+.dial-scroll-wrap .dial-cell.used-number {
+  background: var(--selected);
+  color: var(--accent-dark);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.dial-scroll-wrap .dial-cell.used-number .dial-use.session-morning,
+.dial-scroll-wrap .dial-cell.used-number .dial-use.session-day,
+.dial-scroll-wrap .dial-cell.used-number .dial-use.session-evening,
+.dial-scroll-wrap .dial-cell.used-number .dial-use.session-night,
+.dial-scroll-wrap .dial-cell.used-number .dial-use.session-draw {
+  color: var(--muted);
+}
+.dial-scroll-wrap .dial-cell.exact {
+  box-shadow: inset 0 0 0 3px var(--accent-dark);
+}
+
+/* Large-game ending blocks also use neutral session labels and one number highlight. */
+.dial-class-wrap .dial-use.session-morning,
+.dial-class-wrap .dial-use.session-day,
+.dial-class-wrap .dial-use.session-evening,
+.dial-class-wrap .dial-use.session-night,
+.dial-class-wrap .dial-use.session-draw {
+  color: var(--muted);
+}
+
+/* Column order: 1 is the most recently used column; 10 is the oldest. */
+.dial-column-order {
+  display: block;
+  flex: 0 0 auto;
+  min-width: 1rem;
+  margin: 0 auto .08rem;
+  padding: .04rem .22rem;
+  border: 1px solid var(--line);
+  border-radius: .25rem;
+  background: var(--surface-soft, #f4f7f5);
+  color: var(--muted);
+  font-size: clamp(.46rem, .62vw, .58rem);
+  font-weight: 850;
+  line-height: 1.1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.dial-class-wrap .dial-column-order { margin-bottom: .04rem; }
+
+/* Number-level history: date belongs to each value, not the whole ending block. */
+.dial-class-wrap .dial-member-cell {
+  flex-direction: column;
+  gap: .06rem;
+  min-height: 2rem;
+  padding: .12rem .04rem;
+  border-color: var(--line);
+  background: var(--selected);
+  color: var(--accent-dark);
+}
+.dial-class-wrap .dial-member-cell b {
+  color: var(--accent-dark);
+  font-size: .64rem;
+  line-height: 1.05;
+}
+.dial-class-wrap .dial-member-age {
+  display: block;
+  color: var(--muted);
+  max-width: 100%;
+  font-size: clamp(.28rem, .5vw, .39rem);
+  font-weight: 600;
+  line-height: 1.05;
+  letter-spacing: -.035em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dial-class-wrap .dial-member-cell.selected-hit {
+  border: 2px solid var(--accent-dark);
+  background: #e6f5ed;
+}
+.dial-class-wrap .dial-member-hit,
+.dial-scroll-wrap .dial-hit-label {
+  display: inline-block;
+  padding: .04rem .22rem;
+  border-radius: .2rem;
+  background: var(--accent-dark);
+  color: #fff;
+  font-size: .42rem;
+  font-weight: 850;
+  line-height: 1.15;
+  letter-spacing: .03em;
+}
+.dial-class-wrap .dial-member-cell.selected-hit .dial-member-hit {
+  background: var(--accent-dark);
+  color: #fff;
+}
+@media (max-width: 520px) {
+  .dial-class-wrap .dial-member-cell { min-height: 1.8rem; }
+  .dial-class-wrap .dial-member-age { font-size: .35rem; }
+}
+
+/* Days since each individual number was last drawn. */
+.dial-class-wrap .dial-member-age,
+.dial-scroll-wrap .dial-use {
+  display: block;
+  color: var(--muted);
+  max-width: 100%;
+  font-size: clamp(.36rem, .52vw, .46rem);
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -.02em;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+/* Plain slider blocks with colored recency banners. */
+.dial-column-order {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff !important;
+  font-weight: 900;
+}
+.dial-class-wrap .dial-member-cell,
+.dial-class-wrap .dial-cell.current-class .dial-member-cell {
+  background: #fff;
+}
+.dial-scroll-wrap .dial-cell.used-number {
+  background: #fff;
+  color: var(--ink);
+  box-shadow: none;
+}
+.dial-scroll-wrap .dial-cell.used-number b {
+  color: var(--ink);
+}
+.dial-class-wrap .dial-member-cell.selected-hit {
+  background: #e6f5ed;
+}
+
+/* Keep all slider number blocks plain; reserve color for the top banners. */
+.dial-class-wrap .dial-cell,
+.dial-scroll-wrap .dial-cell {
+  background: #fff !important;
+  color: var(--ink) !important;
+}
+.dial-class-wrap .dial-cell.current-class {
+  background: #fff !important;
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+.dial-class-wrap .dial-member-cell,
+.dial-class-wrap .dial-cell.current-class .dial-member-cell {
+  background: #fff !important;
+}
+.dial-class-wrap .dial-member-cell.selected-hit {
+  background: #fff !important;
+  border: 2px solid var(--accent-dark);
+}
+.dial-column-order {
+  background: var(--accent) !important;
+  border-color: var(--accent) !important;
+  color: #fff !important;
+}
+
+/* Session sections in the gap overview are visual separators, not table headers. */
+.session-group-row th {
+  position: static;
+  z-index: auto;
+  background: var(--soft);
+  color: var(--accent-dark);
+  font-size: .8rem;
+  letter-spacing: .02em;
+}
+
+/* Compact interface: suppress prose paragraphs and narrative summaries. */
+p, .panel-note, .summary-line, .subtitle, .eyebrow, .summary { display: none !important; }
+
+/* Pick 3 / Daily 4 session-based sum views */
+.sum-session-board { display: grid; gap: .75rem; min-height: 0; }
+.sum-session-row { display: grid; grid-template-columns: 5.8rem minmax(0, 1fr); gap: .5rem; align-items: stretch; min-width: 0; }
+.sum-session-label { display: flex; align-items: center; padding: .5rem; border: 1px solid var(--line); border-radius: 10px; background: var(--soft); font-weight: 800; }
+.sum-session-row.current-session .sum-session-label { border: 2px solid var(--accent); background: var(--accent-soft, var(--soft)); color: var(--accent-strong, var(--text)); }
+.sum-session-track { display: flex; gap: .28rem; min-width: 0; padding: .15rem 0 .45rem; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+.sum-value-cell, .sum-gap-cell, .sum-order-cell, .sum-assumption-cell { position: relative; display: flex; flex: 0 0 4.05rem; min-height: 4.5rem; flex-direction: column; align-items: center; justify-content: center; gap: .12rem; padding: .28rem; border: 1px solid var(--line); border-radius: 9px; background: #fff; text-align: center; font-variant-numeric: tabular-nums; }
+.sum-value-cell b, .sum-gap-cell b, .sum-order-cell b, .sum-assumption-cell b { font-size: 1.02rem; }
+.sum-value-cell small, .sum-gap-cell small, .sum-order-cell small, .sum-assumption-cell small { color: var(--muted); font-size: .64rem; line-height: 1.15; }
+.sum-value-cell.is-latest, .sum-gap-cell.is-latest, .sum-order-cell.is-latest { border: 2px solid var(--accent); background: var(--selected); color: var(--accent-dark); }
+.sum-gap-cell strong { font-size: 1.12rem; }
+.sum-order-cell { flex-basis: 3.4rem; min-height: 4.7rem; }
+.sum-assumption-cell { flex-basis: 3.55rem; min-height: 4.7rem; }
+.sum-assumption-cell.top-ranked { border-color: #9fcfba; background: #f1f8f4; }
+.sum-assumption-cell.is-latest { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sum-empty { display: inline-flex; align-items: center; padding: .5rem; color: var(--muted); }
+@media (max-width: 620px) {
+  .sum-session-row { grid-template-columns: 4.4rem minmax(0, 1fr); gap: .3rem; }
+  .sum-session-label { padding: .35rem; font-size: .82rem; }
+  .sum-value-cell, .sum-gap-cell { flex-basis: 3.55rem; }
+}
+
+/* Sum lanes use the same horizontal slide controls as the main game dial. */
+.sum-session-row { grid-template-columns: 6.6rem minmax(0, 1fr); }
+.sum-session-label { position: sticky; left: 0; z-index: 2; flex-direction: column; justify-content: center; align-items: stretch; gap: .35rem; }
+.sum-session-label > b { text-align: center; }
+.sum-session-controls { display: flex; align-items: center; justify-content: center; gap: 2px; }
+.sum-slide-btn { width: 1.35rem; height: 1.25rem; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: #fff; color: var(--accent); font-size: .68rem; line-height: 1; cursor: pointer; }
+.sum-slide-btn:hover { background: var(--accent); color: #fff; }
+.sum-session-track { scroll-behavior: smooth; }
+@media (max-width: 620px) {
+  .sum-session-row { grid-template-columns: 4.7rem minmax(0, 1fr); }
+  .sum-session-controls { gap: 1px; }
+  .sum-slide-btn { width: 1.05rem; height: 1.1rem; font-size: .6rem; }
+}
+
+.sum-last-date { color: var(--accent-dark) !important; font-size: .58rem !important; font-weight: 750; white-space: nowrap; }
+
+/* Click a sum tile to inspect its normalized ordered-digit group. */
+.sum-group-trigger { cursor: pointer; }
+.sum-group-trigger:hover { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.sum-group-trigger:focus-visible { outline: 3px solid rgb(40 123 102 / 35%); outline-offset: 2px; }
+.sum-group-backdrop { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 1rem; background: rgb(15 31 25 / 52%); }
+.sum-group-dialog { display: flex; width: min(640px, 96vw); max-height: min(78vh, 760px); flex-direction: column; overflow: hidden; border: 1px solid var(--line); border-radius: 15px; background: #fff; box-shadow: 0 18px 55px rgb(0 0 0 / 22%); }
+.sum-group-header { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .8rem 1rem; border-bottom: 1px solid var(--line); background: var(--soft); }
+.sum-group-header h3 { margin: 0; font-size: 1rem; }
+.sum-group-header small { color: var(--muted); font-size: .75rem; }
+.sum-group-close { flex: 0 0 auto; width: 2.2rem; height: 2.2rem; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink); font-size: 1.45rem; line-height: 1; cursor: pointer; }
+.sum-group-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.4rem, 1fr)); gap: .4rem; padding: .85rem; overflow: auto; overscroll-behavior: contain; }
+.sum-normalized-combo { display: flex; min-height: 2.55rem; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); color: var(--ink); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: 1rem; font-weight: 800; font-variant-numeric: tabular-nums; }
+.sum-group-empty { color: var(--muted); padding: .5rem; }
+
+/* Every dashboard data table supports click-to-sort on its column headings. */
+.feature-content table thead th { cursor: pointer; user-select: none; transition: background-color .12s ease; }
+.feature-content table thead th:hover { background: #e9f2ed; }
+.feature-content table thead th[aria-sort="ascending"]::after { content: "  ↑"; color: var(--accent-dark); font-size: .72em; }
+.feature-content table thead th[aria-sort="descending"]::after { content: "  ↓"; color: var(--accent-dark); font-size: .72em; }
+.feature-content .table-sort { min-height: 30px; padding: .16rem .26rem; border-radius: 5px; touch-action: manipulation; }
+.feature-content .table-sort:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.feature-content table caption.table-sort-status { padding: .25rem .5rem; color: var(--muted); font-size: .72rem; font-weight: 600; text-align: right; caption-side: bottom; }
+
+/* Preserve the Texas-player note from the published homepage. */
+.texas-message { margin: .35rem 0 0; color: var(--accent-dark); font-size: .9rem; font-weight: 700; }

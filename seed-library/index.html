@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ComboPiece — Seed Library</title>
+<style>
+:root{color-scheme:light;--ink:#18332c;--muted:#60736d;--line:#d8e3de;--paper:#f4f8f6;--accent:#276b55}
+*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+header{padding:22px clamp(16px,4vw,42px);background:#fff;border-bottom:1px solid var(--line)}
+h1{margin:0;font-size:1.7rem}p,.summary,footer{display:none!important}
+main{max-width:1200px;margin:auto;padding:20px clamp(12px,3vw,32px)}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+a,.tab{display:inline-block;border:1px solid var(--line);border-radius:9px;padding:9px 13px;background:#fff;color:var(--ink);text-decoration:none;font:inherit;cursor:pointer}
+.active{background:var(--accent);border-color:var(--accent);color:white}
+.tools{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:18px 0}
+input{flex:1;min-width:230px;padding:11px 12px;border:1px solid var(--line);border-radius:9px;font:inherit}
+.summary{color:var(--muted);margin:10px 0 14px}
+.table-wrap{overflow:auto;background:#fff;border:1px solid var(--line);border-radius:12px}
+table{width:100%;border-collapse:collapse;min-width:650px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{position:sticky;top:0;background:#edf4f0}
+td.seed{font-family:ui-monospace,monospace;font-weight:700;white-space:nowrap}
+td.mates{font-family:ui-monospace,monospace;word-break:break-word}
+tr:last-child td{border-bottom:0}
+footer{margin:16px 0;color:var(--muted);font-size:.9rem}
+
+.table-wrap thead th{cursor:pointer;user-select:none}.table-wrap thead th button{display:block;width:100%;padding:0;border:0;background:transparent;color:inherit;font:inherit;font-weight:750;text-align:left;cursor:pointer;touch-action:manipulation}
+.table-wrap thead th:hover{background:#e1eee7}
+.table-wrap thead th[aria-sort="ascending"]::after{content:"  ↑";color:var(--accent)}
+.table-wrap thead th[aria-sort="descending"]::after{content:"  ↓";color:var(--accent)}
+</style>
+</head>
+<body>
+<header><h1>ComboPiece Seed Library</h1><nav><a href="../">← Back to ComboPiece</a></nav></header>
+<main>
+<nav aria-label="Game selection">
+<button class="tab" id="pick3">Pick 3</button>
+<button class="tab" id="daily4">Daily 4</button>
+</nav>
+<div class="tools"><input id="search" type="search" placeholder="Search seed, group ID, or mate digits…" autocomplete="off"></div>
+<div class="summary" id="summary">Loading seed library…</div>
+<div class="table-wrap"><table><thead><tr><th>Group</th><th>Seed</th><th>Last Seen</th><th>Ordered actual SlideMates</th></tr></thead><tbody id="rows"></tbody></table></div>
+<footer id="footer"></footer>
+</main>
+<script>
+const files={pick3:"pick3-seed-mates.data",daily4:"daily4-seed-mates.data"};
+let game=new URLSearchParams(location.search).get("game")==="daily4"?"daily4":"pick3",records=[],lastSeen=new Map();
+const $=id=>document.getElementById(id);
+function parse(text){return text.trim().split(/\r?\n/).slice(1).map(line=>{const m=line.match(/^([^,]+),([^,]+),"(.*)"$/);return m?{group:m[1],seed:m[2],mates:m[3]}:null}).filter(Boolean)}
+function render(){
+ const q=$("search").value.trim().toLowerCase();
+ const shown=records.filter(r=>(r.group+" "+r.seed+" "+(lastSeen.get(r.seed)||"")+" "+r.mates).toLowerCase().includes(q));
+ $("summary").textContent=records.length.toLocaleString()+" seeds · "+new Set(records.map(r=>r.group)).size+" mate groups · showing "+shown.length.toLocaleString();
+ $("rows").innerHTML=shown.map(r=>{
+  const date=lastSeen.get(r.seed)||"";
+  return "<tr><td>"+r.group+"</td><td class=\"seed\">"+r.seed+"</td><td data-sort-value=\""+date+"\">"+(date||"—")+"</td><td class=\"mates\">"+r.mates+"</td></tr>";
+ }).join("");
+ document.querySelectorAll(".table-wrap thead th").forEach(th=>th.removeAttribute("aria-sort"));
+ const table=document.querySelector(".table-wrap table");
+ if(table){delete table.dataset.sortColumn;delete table.dataset.sortDirection;}
+ $("footer").textContent="Data source: "+files[game]+" · Last Seen is the latest exact ordered draw date across all four sessions; leading zeroes are preserved.";
+ decorateSeedHeaders();
+}
+async function loadLastSeen(next){
+ const count=next==="pick3"?3:4;
+ const paths=next==="pick3"
+  ?["../data/pick3morning.data","../data/pick3day.data","../data/pick3evening.data","../data/pick3night.data"]
+  :["../daily4-sum-family-queue/data/daily4morning.data","../daily4-sum-family-queue/data/daily4day.data","../daily4-sum-family-queue/data/daily4evening.data","../daily4-sum-family-queue/data/daily4night.data"];
+ const found=new Map();
+ await Promise.all(paths.map(async path=>{
+  try{
+   const response=await fetch(path,{cache:"no-store"});
+   if(!response.ok)throw Error("HTTP "+response.status);
+   const text=await response.text();
+   for(const line of text.split(/\r?\n/)){
+    if(!line.trim())continue;
+    const cols=line.split(",").map(value=>value.trim().replace(/^"|"$/g,""));
+    if(cols.length<count+4)continue;
+    const month=Number(cols[1]),day=Number(cols[2]),year=Number(cols[3]);
+    if(!month||!day||!year)continue;
+    const date=year+"-"+String(month).padStart(2,"0")+"-"+String(day).padStart(2,"0");
+    const combo=cols.slice(4,4+count).join("");
+    if(!found.has(combo)||date>found.get(combo))found.set(combo,date);
+   }
+  }catch(error){console.warn("Could not read history for seed Last Seen:",path,error);}
+ }));
+ return found;
+}
+function decorateSeedHeaders(){
+ document.querySelectorAll(".table-wrap thead th").forEach(th=>{
+  if(th.querySelector("button"))return;
+  const label=th.textContent.trim();if(!label)return;
+  const button=document.createElement("button");button.type="button";button.className="table-sort";button.textContent=label;button.setAttribute("aria-label","Sort by "+label);
+  th.replaceChildren(button);th.setAttribute("scope","col");
+ });
+}
+function sortSeedTable(th){
+ const table=th.closest("table"),body=table?.tBodies[0];
+ if(!body)return;
+ const column=th.cellIndex;
+ if(column<0||!th.textContent.trim())return;
+ const direction=table.dataset.sortColumn===String(column)&&table.dataset.sortDirection==="asc"?"desc":"asc";
+ const collator=new Intl.Collator(undefined,{numeric:true,sensitivity:"base"});
+ const rows=[...body.rows].map((row,index)=>{
+  const cell=row.cells[column],value=(cell?.dataset.sortValue??cell?.textContent??"").trim();
+  if(!value||value==="—")return{row,index,empty:true,value:""};
+  if(/^\d{4}-\d{2}-\d{2}$/.test(value))return{row,index,value:Date.parse(value+"T00:00:00Z"),kind:"number"};
+  if(/^-?\d+(?:,\d{3})*(?:\.\d+)?$/.test(value))return{row,index,value:Number(value.replace(/,/g,"")),kind:"number"};
+  return{row,index,value,kind:"text"};
+ });
+ rows.sort((a,b)=>{
+  if(a.empty||b.empty)return a.empty?(b.empty?a.index-b.index:1):-1;
+  const result=a.kind==="number"&&b.kind==="number"?a.value-b.value:collator.compare(String(a.value),String(b.value));
+  return result===0?a.index-b.index:direction==="asc"?result:-result;
+ });
+ const fragment=document.createDocumentFragment();rows.forEach(item=>fragment.appendChild(item.row));body.replaceChildren(fragment);
+ [...table.querySelectorAll("thead th")].forEach(cell=>cell.removeAttribute("aria-sort"));
+ th.setAttribute("aria-sort",direction==="asc"?"ascending":"descending");
+ table.dataset.sortColumn=String(column);table.dataset.sortDirection=direction;
+ let caption=table.querySelector("caption.table-sort-status");if(!caption){caption=document.createElement("caption");caption.className="table-sort-status";table.append(caption)}
+ caption.textContent="Sorted by "+th.textContent.trim()+" · "+(direction==="asc"?"ascending":"descending");
+}
+document.querySelector(".table-wrap table").addEventListener("click",event=>{
+ const th=event.target.closest("th");
+ if(th)sortSeedTable(th);
+});
+async function load(next){game=next;lastSeen=new Map();$("pick3").classList.toggle("active",game==="pick3");$("daily4").classList.toggle("active",game==="daily4");$("search").value="";$("summary").textContent="Loading "+(game==="pick3"?"Pick 3":"Daily 4")+" seed data and history…";$("rows").innerHTML="";history.replaceState(null,"","?game="+game);try{const [res,seen]=await Promise.all([fetch(files[game],{cache:"no-store"}),loadLastSeen(game)]);if(!res.ok)throw Error("HTTP "+res.status);records=parse(await res.text());lastSeen=seen;render()}catch(e){$("summary").textContent="Could not load seed data: "+e.message}}
+$("pick3").addEventListener("click",()=>load("pick3"));$("daily4").addEventListener("click",()=>load("daily4"));$("search").addEventListener("input",render);load(game);
+</script>
+</body></html>
