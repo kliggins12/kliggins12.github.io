@@ -149,7 +149,8 @@
     if(!summary){host.innerHTML='<section class="panel tj-panel"><h3>Ticket Jumper</h3><p>No drawing selected.</p></section>';return;}
     const t=summary.target, s=summary.shape;
     const sessionControl=g.sessions?`<label>Session <select id="tjSession">${SESSIONS.map(x=>`<option value="${x}" ${x===state.session?"selected":""}>${x[0].toUpperCase()+x.slice(1)}</option>`).join("")}</select></label>`:"";
-    const drawOptions=state.rows.map((r,i)=>`<option value="${i}" ${i===state.index?"selected":""}>${dateLabel(r.date)} — ${esc(display(g,r.numbers))}</option>`).join("");
+    const drawStart=Math.max(0,state.index-200), drawEnd=Math.min(state.rows.length,state.index+201);
+    const drawOptions=state.rows.slice(drawStart,drawEnd).map((r,offset)=>{const i=drawStart+offset;return `<option value="${i}" ${i===state.index?"selected":""}>${dateLabel(r.date)} — ${esc(display(g,r.numbers))}</option>`;}).join("");
     const geometryPlot=state.game==="allornothing"
       ? plotSvg(s.family,g.min,g.max,"Selected 12-number shape")+plotSvg(s.complement,g.min,g.max,"Complement 12-number shape")
       : plotSvg(t.numbers.length===g.count && (state.game==="pick3"||state.game==="daily4") ? t.numbers : s.family,g.min,g.max,"Main-number geometry");
@@ -161,7 +162,7 @@
     host.innerHTML=`
       <section class="panel tj-panel">
         <div class="tj-head"><div><h3>Ticket Jumper</h3><p class="panel-note">Deterministic geometry and historical shape comparison for ${esc(g.title)}. This is a historical classification tool, not a claim that a shape predicts a random draw.</p></div><span class="tj-source">ComboPiece · ${esc(state.source)}</span></div>
-        <div class="tj-toolbar">${sessionControl}<label>Drawing <select id="tjDraw">${drawOptions}</select></label><button type="button" id="tjPrevious" ${state.index<=0?"disabled":""}>Previous</button><button type="button" id="tjNext" ${state.index>=state.rows.length-1?"disabled":""}>Next</button></div>
+        <div class="tj-toolbar">${sessionControl}<label>Drawing <select id="tjDraw">${drawOptions}</select></label><small class="tj-source">Showing a 401-draw window; Previous/Next traverses full history.</small><button type="button" id="tjPrevious" ${state.index<=0?"disabled":""}>Previous</button><button type="button" id="tjNext" ${state.index>=state.rows.length-1?"disabled":""}>Next</button></div>
         <div class="tj-stats">
           <div class="tj-stat"><span>Selected drawing</span><strong>${dateLabel(t.date)} · ${esc(t.session)}</strong><small class="tj-number">${esc(display(g,t.numbers))}</small></div>
           <div class="tj-stat"><span>Geometry class</span><strong>${esc(s.kind)}</strong><small>${esc(s.detail)}</small></div>
