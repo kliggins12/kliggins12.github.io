@@ -2,7 +2,6 @@
    Runs inside ComboPiece. It never changes source draw records or bonus-ball geometry. */
 (() => {
   "use strict";
-  const ROOT = "https://kliggins12.github.io/";
   const SESSIONS = ["morning", "day", "evening", "night"];
   const GAMES = {
     pick3: { title:"Pick 3", count:3, min:0, max:9, sessions:true, paths:s=>[`data/pick3${s}.data`] },
@@ -40,10 +39,10 @@
   async function load(){
     state.loading=true; state.error=""; render();
     try{
-      const g=config(), sessions=g.sessions? [state.session]:["draw"];
+      const g=config();
       const paths=g.sessions?g.paths(state.session):g.paths();
       const responses=await Promise.all(paths.map(async p=>{
-        const r=await fetch(ROOT+p,{cache:"no-store"});
+        const r=await fetch(p,{cache:"no-store"});
         if(!r.ok) throw new Error(`Could not load ${p} (${r.status})`);
         return {p,text:await r.text()};
       }));
@@ -158,7 +157,7 @@
     .tj-panel{min-width:0}.tj-head{display:flex;justify-content:space-between;gap:1rem;align-items:flex-start}.tj-source{font-size:.72rem;color:var(--muted);overflow-wrap:anywhere;max-width:36%}.tj-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:.55rem;margin:.7rem 0;padding:.65rem;border:1px solid var(--line);border-radius:12px;background:var(--soft)}.tj-toolbar label{display:flex;align-items:center;gap:.4rem;font-weight:650}.tj-toolbar select,.tj-toolbar button,.tj-panel>button{min-height:40px;padding:.4rem .65rem;border:1px solid #d5e1db;border-radius:10px;background:#fff;color:var(--ink)}.tj-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:.55rem;margin:.7rem 0}.tj-stat{min-width:0;padding:.65rem;border:1px solid var(--line);border-radius:12px;background:var(--soft)}.tj-stat>span{display:block;color:var(--muted);font-size:.78rem;font-weight:700}.tj-stat strong{display:block;margin:.2rem 0;font-size:1rem;overflow-wrap:anywhere}.tj-stat small{display:block;color:var(--muted);font-size:.8rem}.tj-stat p{margin:.25rem 0 0;font-size:.82rem}.tj-number{font-variant-numeric:tabular-nums;font-weight:750}.tj-candidates{display:flex;flex-wrap:wrap;gap:.4rem;margin:.4rem 0 .9rem}.tj-candidates span{padding:.35rem .6rem;border:1px solid #b8d8c9;border-radius:9px;background:#f1f8f4;font-weight:750;font-variant-numeric:tabular-nums}.tj-note,.tj-foot{color:var(--muted);font-size:.84rem}.tj-table-wrap{max-height:390px;overflow:auto;border:1px solid var(--line);border-radius:10px}.tj-table{width:100%;min-width:540px;border-collapse:collapse}.tj-table th,.tj-table td{padding:.45rem .55rem;border-bottom:1px solid var(--line);text-align:left}.tj-table th{position:sticky;top:0;background:#f4f8f6}.tj-error{color:#9b3d39}.tj-panel h4{margin:.9rem 0 .3rem}@media(max-width:650px){.tj-head{display:block}.tj-source{display:block;max-width:none;margin-top:.35rem}.tj-toolbar label{width:100%;justify-content:space-between}.tj-toolbar select{max-width:70%}}
   `;
   const style=document.createElement("style");style.textContent=css;document.head.appendChild(style);
-  let active=false, injecting=false;
+  let active=false;
   function gameFromTabs(){
     const activeTab=[...document.querySelectorAll("#gameTabs button")].find(b=>b.classList.contains("active"))||document.querySelector("#gameTabs button");
     const label=(activeTab?.textContent||"Pick 3").toLowerCase();
