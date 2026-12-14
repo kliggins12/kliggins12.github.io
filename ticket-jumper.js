@@ -23,12 +23,12 @@
   const display = (g,a) => g.max<=9 ? a.join("") : a.map(n=>String(n).padStart(2,"0")).join(" · ");
   function parseLine(line,g,session){
     const c=line.split(",").map(x=>x.trim().replace(/^"|"$/g,""));
-    if(c.length < 4+g.count) return null;
     const m=+c[1],d=+c[2],y=+c[3];
     if(!Number.isInteger(m)||!Number.isInteger(d)||!Number.isInteger(y)||y<1900||m<1||m>12||d<1||d>31) return null;
     const date=iso(m,d,y);
     // Match ComboPiece's historical Lotto Texas five-number rules for this period.
     const mainCount=state.game==="lottotexas" && date>="2003-05-07" && date<="2006-04-22" ? 5 : g.count;
+    if(c.length < 4+mainCount) return null;
     const nums=c.slice(4,4+mainCount).map(Number);
     if(nums.length!==mainCount||nums.some(n=>!Number.isInteger(n)||n<g.min||n>g.max)) return null;
     if(g.count>1 && !["pick3","daily4"].includes(state.game) && new Set(nums).size!==nums.length) return null;
