@@ -60,13 +60,24 @@
     }catch(e){state.rows=[];state.index=-1;state.error=e.message||String(e);}
     state.loading=false; render();
   }
+  function pairwiseSignature(points){
+    const distances=[];
+    for(let i=0;i<points.length;i++) for(let j=i+1;j<points.length;j++){
+      const dx=points[j][0]-points[i][0],dy=points[j][1]-points[i][1];
+      distances.push(dx*dx+dy*dy);
+    }
+    return key(distances.sort((a,b)=>a-b));
+  }
   function modelFor(draw,g){
     if(state.game==="pick3"||state.game==="daily4"){
       const nums=draw.numbers;
       const deltas=nums.slice(1).map((n,i)=>n-nums[i]);
       const signature=deltas.join(",");
       const linear=deltas.every(n=>n===deltas[0]);
-      return {signature,kind:state.game==="pick3"?(linear?"Straight line":"Triangle"):(linear?"Straight progression":"Four-position path"),detail:`Position deltas: ${deltas.join(", ")}`,points:nums.map((n,i)=>[i,n]),family:nums.slice()};
+      const points=nums.map((n,i)=>[i,n]);
+      const area=state.game==="pick3"?Math.abs(2*nums[1]-nums[0]-nums[2])/2:null;
+      const detail=`Position deltas: ${deltas.join(", ")}`+(state.game==="pick3"&&!linear?`; triangle area: ${area} grid unit(s)`:"");
+      return {signature,congruence:pairwiseSignature(points),kind:state.game==="pick3"?(linear?"Straight line":"Triangle"):(linear?"Straight progression":"Four-position path"),detail,points,family:nums.slice(),area};
     }
     const sorted=draw.numbers.slice().sort((a,b)=>a-b);
     if(state.game==="allornothing"){
@@ -74,13 +85,15 @@
       const complement=full.filter(n=>!new Set(sorted).has(n));
       const gaps=a=>a.slice(1).map((n,i)=>n-a[i]);
       const selectedGaps=gaps(sorted), complementGaps=gaps(complement);
-      return {signature:key(selectedGaps),kind:"12-number selected-set spacing",detail:`Selected gaps: ${selectedGaps.join(", ")}`,points:sorted.map((n,i)=>[i,n]),family:sorted,complement,complementSignature:key(complementGaps),complementDetail:`Complement gaps: ${complementGaps.join(", ")}`};
+      const selectedPoints=sorted.map((n,i)=>[i,n]), complementPoints=complement.map((n,i)=>[i,n]);
+      return {signature:key(selectedGaps),congruence:pairwiseSignature(selectedPoints),kind:"12-number selected-set spacing",detail:`Selected gaps: ${selectedGaps.join(", ")}`,points:selectedPoints,family:sorted,complement,complementSignature:key(complementGaps),complementCongruence:pairwiseSignature(complementPoints),complementDetail:`Complement gaps: ${complementGaps.join(", ")}`};
     }
     const gaps=sorted.slice(1).map((n,i)=>n-sorted[i]);
     const pairs=[];
     for(let i=0;i<sorted.length;i++) for(let j=i+1;j<sorted.length;j++) pairs.push((sorted[j]-sorted[i])**2);
     pairs.sort((a,b)=>a-b);
-    return {signature:key(gaps),kind:"Sorted-number spacing shape",detail:`Adjacent gaps: ${gaps.join(", ")}`,points:sorted.map((n,i)=>[i,n]),family:sorted,pairwise:key(pairs)};
+    const points=sorted.map((n,i)=>[i,n]);
+    return {signature:key(gaps),congruence:pairwiseSignature(points),kind:"Sorted-number spacing shape",detail:`Adjacent gaps: ${gaps.join(", ")}`,points,family:sorted,pairwise:key(pairs)};
   }
   function sameDraw(a,b){return key(a.numbers)===key(b.numbers);}
   function priorRows(index){
@@ -96,6 +109,7 @@
     const grouped=prior.map(draw=>({draw,shape:modelFor(draw,g)}));
     const exact=grouped.filter(x=>x.shape.signature===shape.signature);
     const exactDraws=exact.length;
+    const congruent=grouped.filter(x=>x.shape.congruence===shape.congruence);
     const distinct=new Map();
     for(const x of exact){const k=key(x.draw.numbers); if(!distinct.has(k)) distinct.set(k,x.draw);}
     const exactCombos=[...distinct.values()].sort((a,b)=>a.date.localeCompare(b.date));
@@ -106,7 +120,8 @@
     }
     const specialPrior=target.special==null?[]:prior.filter(d=>d.special===target.special);
     const specialCount=target.special==null?0:specialPrior.length;
-    return {target,prior,shape,exact,exactDraws,exactCombos,candidates,complementary,specialCount,specialPrior};
+    const complementCongruent=state.game==="allornothing"?grouped.filter(x=>x.shape.complementCongruence===shape.complementCongruence):[];
+    return {target,prior,shape,exact,exactDraws,congruent,exactCombos,candidates,complementary,complementCongruent,specialCount,specialPrior};
   }
   function plotSvg(values,min,max,label){
     const span=Math.max(1,max-min);
@@ -139,7 +154,7 @@
       ? plotSvg(s.family,g.min,g.max,"Selected 12-number shape")+plotSvg(s.complement,g.min,g.max,"Complement 12-number shape")
       : plotSvg(t.numbers.length===g.count && (state.game==="pick3"||state.game==="daily4") ? t.numbers : s.family,g.min,g.max,"Main-number geometry");
     const bonus=t.special==null?"Not present in source row":`${t.special} · appeared ${summary.specialCount} time(s) in earlier eligible draws`;
-    const allOrNothing=state.game==="allornothing"?`<div class="tj-stat"><span>Complement shape</span><strong>${esc(s.complementSignature)}</strong><small>${esc(s.complementDetail)}</small><p>${summary.complementary.length} prior complement-shape matches</p></div>`:"";
+    const allOrNothing=state.game==="allornothing"?`<div class="tj-stat"><span>Complement shape</span><strong>${esc(s.complementSignature)}</strong><small>${esc(s.complementDetail)}</small><p>${summary.complementary.length} prior exact complement-gap matches · ${summary.complementCongruent.length} congruent complement shapes</p></div>`:"";
     const pick3=state.game==="pick3"?`<div class="tj-stat"><span>Grid geometry</span><strong>10 × 3</strong><small>Digit rows 0–9; columns retain hundreds, tens, units identity.</small></div>`:"";
     const daily4=state.game==="daily4"?`<div class="tj-stat"><span>Grid geometry</span><strong>10 × 4</strong><small>Digit rows 0–9; all four digit positions remain ordered.</small></div>`:"";
     const bonusBlock=g.special?`<div class="tj-stat"><span>${esc(g.special)} · separate track</span><strong>${esc(bonus)}</strong><small>Special ball is excluded from the main-number shape signature.</small></div>`:"";
@@ -150,7 +165,8 @@
         <div class="tj-stats">
           <div class="tj-stat"><span>Selected drawing</span><strong>${dateLabel(t.date)} · ${esc(t.session)}</strong><small class="tj-number">${esc(display(g,t.numbers))}</small></div>
           <div class="tj-stat"><span>Geometry class</span><strong>${esc(s.kind)}</strong><small>${esc(s.detail)}</small></div>
-          <div class="tj-stat"><span>Exact prior shape matches</span><strong>${summary.exactDraws}</strong><small>${summary.exactCombos.length} distinct historical combinations · ${summary.prior.length} eligible earlier draws</small></div>
+          <div class="tj-stat"><span>Exact position-aware matches</span><strong>${summary.exactDraws}</strong><small>${summary.exactCombos.length} distinct historical combinations · ${summary.prior.length} eligible earlier draws</small></div>
+          <div class="tj-stat"><span>Congruent shape matches</span><strong>${summary.congruent.length}</strong><small>Pairwise squared-distance signature; orientation and position order ignored.</small></div>
           ${pick3}${daily4}${allOrNothing}${bonusBlock}
         </div>
         ${geometryPlot}
