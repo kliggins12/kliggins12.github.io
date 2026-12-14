@@ -42,3 +42,13 @@ Ticket Jumper is an additional ComboPiece dashboard view. It reads the existing 
 ## User interface
 
 Open **Ticket Jumper** from ComboPiece's feature tabs. Choose a session where applicable, select a historical draw, or move through the complete history with Previous/Next. The drawing selector is limited to a moving 401-draw window to keep the page responsive on lower-memory devices.
+
+## Ticket Jumper Assumption
+
+- The assumption view uses the latest available draw in the selected game and session as its conditioning shape.
+- It finds earlier draws with the same exact primary shape signature, then records the next draw on a strictly later calendar date for each occurrence. Same-date rows are skipped because intraday order is not established.
+- It counts the following shape signatures and displays every tied most-frequent next shape. It does not choose randomly or use a heat score.
+- It lists distinct combinations already present in the eligible earlier history whose exact signature matches each assumed next shape. These are historical matches, not newly generated combinations.
+- Pick 3 and Daily 4 retain ordered digit-position differences. Other games use sorted main-number gap signatures. All or Nothing includes both selected-set and complement gaps in its shape identity.
+- Pick 3, Daily 4, and All or Nothing remain session-separated. Bonus balls are excluded from main-number shape matching, and Fireball is not used.
+- The transition count and denominator are displayed so the assumption's historical support is visible. This is descriptive analysis, not a prediction or guarantee.
