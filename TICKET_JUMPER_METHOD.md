@@ -45,8 +45,8 @@ Open **Ticket Jumper** from ComboPiece's feature tabs. Choose a session where ap
 
 ## Ticket Jumper Assumption
 
-- The assumption view uses the latest available draw in the selected game and session as its conditioning shape.
-- It finds earlier draws with the same exact primary shape signature, then records the next draw on a strictly later calendar date for each occurrence. Same-date rows are skipped because intraday order is not established.
+- For Pick 3, Daily 4, and All or Nothing, the assumption selector provides five analysis sets: Morning, Day, Evening, Night, and Combined. The four individual modes use only that session's history. Combined loads all four session files, uses the latest available draw as the conditioning shape, and pools matching-shape occurrences across sessions.
+- In Combined mode, each prior occurrence is followed within its own session history to that session's next draw on a strictly later calendar date. This avoids treating one session's draw as the next draw in another session. Same-date rows are skipped because intraday order is not established. Other games retain their single-history analysis.
 - It counts the following shape signatures and displays every tied most-frequent next shape. It does not choose randomly or use a heat score.
 - It lists distinct combinations already present in the eligible earlier history whose exact signature matches each assumed next shape. These are historical matches, not newly generated combinations.
 - Pick 3 and Daily 4 retain ordered digit-position differences. Other games use sorted main-number gap signatures. All or Nothing includes both selected-set and complement gaps in its shape identity.
