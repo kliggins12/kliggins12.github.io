@@ -1,18 +1,18 @@
 {
  "latest_dates": {
-  "pick3_morning": "2026-12-12",
-  "pick3_day": "2026-12-12",
-  "pick3_evening": "2026-12-12",
+  "pick3_morning": "2026-12-14",
+  "pick3_day": "2026-12-14",
+  "pick3_evening": "2026-12-14",
   "pick3_night": "2026-12-12",
   "pick3_all_synced": "2026-12-12",
-  "daily4_morning": "2026-12-12",
-  "daily4_day": "2026-12-12",
-  "daily4_evening": "2026-12-12",
+  "daily4_morning": "2026-12-14",
+  "daily4_day": "2026-12-14",
+  "daily4_evening": "2026-12-14",
   "daily4_night": "2026-12-12",
   "daily4_all_synced": "2026-12-12",
-  "allornothing_morning": "2026-12-12",
-  "allornothing_day": "2026-12-12",
-  "allornothing_evening": "2026-12-12",
+  "allornothing_morning": "2026-12-14",
+  "allornothing_day": "2026-12-14",
+  "allornothing_evening": "2026-12-14",
   "allornothing_night": "2026-12-12",
   "allornothing_all_synced": "2026-12-12",
   "cashfive": "2026-12-12",
@@ -21,5 +21,5 @@
   "powerball": "2026-12-12",
   "megamillions": "2026-12-11"
  },
- "asset_sha256": "f7ad13e8f86b2ef167f7a9d7996b75afb275f60c57e8886b222218b0b9dd0c01"
+ "asset_sha256": "cbb9dd3c5960d1fbd101f93577c574e341731a54c3c680b6360a0358f6db078f"
 }
